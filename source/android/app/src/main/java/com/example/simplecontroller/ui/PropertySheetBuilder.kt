@@ -160,7 +160,9 @@ class PropertySheetBuilder(
         val latchUntilLift: CheckBox,
         val latchUntilClickLockOff: CheckBox,
         val quickRiseAmount: EditText,
-        val quickRiseWindowMs: EditText
+        val quickRiseWindowMs: EditText,
+        val noStartWhileMovingPx: EditText,
+        val noStartWhileMovingMs: EditText
     )
 
     /** Manual three-stage options stored with controller format 19. */
@@ -2491,7 +2493,17 @@ class PropertySheetBuilder(
             "Blank = off", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         ).apply { setSingleLine(true) }
         val quickRiseWindow = addLongField(container, "...within (ms)", options.quickRiseWindowMs)
-        return TouchAimStageOptionComponents(latchUntilLift, latchUntilClickLockOff, quickRiseAmount, quickRiseWindow)
+        container.addView(TextView(context).apply {
+            text = "Can't start while moving more than (px, blank = off; a stage already on stays on)"
+        })
+        val noStartPx = addTextField(
+            container, options.noStartWhileMovingPx?.let { "%.1f".format(it) }.orEmpty(),
+            "Blank = off", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        ).apply { setSingleLine(true) }
+        val noStartMs = addLongField(container, "...in the last (ms)", options.noStartWhileMovingMs)
+        return TouchAimStageOptionComponents(
+            latchUntilLift, latchUntilClickLockOff, quickRiseAmount, quickRiseWindow, noStartPx, noStartMs
+        )
     }
 
     private fun addLongField(container: LinearLayout, label: String, value: Long): EditText {
@@ -2530,12 +2542,24 @@ class PropertySheetBuilder(
                 parsedRise > 0f -> parsedRise
                 else -> null // 0 or less turns it off
             }
+            val moveText = inputs.noStartWhileMovingPx.text.toString().trim()
+            val parsedMove = moveText.toFloatOrNull()?.takeIf(Float::isFinite)
+            val noStartPx = when {
+                moveText.isEmpty() -> null
+                parsedMove == null -> previous.noStartWhileMovingPx // unreadable entry keeps the old value
+                parsedMove > 0f -> parsedMove.coerceAtMost(TouchAimStageOptions.MAX_NO_START_MOVEMENT_PX)
+                else -> null // 0 or less turns it off
+            }
             return TouchAimStageOptions(
                 latchUntilLift = inputs.latchUntilLift.isChecked,
                 latchUntilClickLockOff = inputs.latchUntilClickLockOff.isChecked,
                 quickRiseAmount = rise,
                 quickRiseWindowMs = inputs.quickRiseWindowMs.longIn(
                     previous.quickRiseWindowMs, 1L..TouchAimStageOptions.MAX_QUICK_RISE_WINDOW_MS
+                ),
+                noStartWhileMovingPx = noStartPx,
+                noStartWhileMovingMs = inputs.noStartWhileMovingMs.longIn(
+                    previous.noStartWhileMovingMs, 1L..TouchAimStageOptions.MAX_NO_START_WHILE_MOVING_MS
                 )
             )
         }

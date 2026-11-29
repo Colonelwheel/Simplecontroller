@@ -30,8 +30,9 @@ private val STAGES = listOf(TouchContactLevel.LOW, TouchContactLevel.MEDIUM, Tou
 
 /**
  * Pure score pipeline for opted-in three-stage controls: optional easing-off smoothing, growth
- * thresholds measured from the settled landing size, and per-stage quick-rise gating. With all
- * options off it reproduces the original smoothing and threshold/hysteresis behavior exactly.
+ * thresholds measured from the settled landing size, per-stage quick-rise gating (in growth mode
+ * the landing itself never counts as a rise), and per-stage blocking of new starts while moving.
+ * With all options off it reproduces the original smoothing and threshold/hysteresis behavior exactly.
  */
 internal class TouchAimContactTracker(private val config: () -> TouchAimContactConfig) {
     var score: Float = 0f
@@ -43,6 +44,7 @@ internal class TouchAimContactTracker(private val config: () -> TouchAimContactC
         private set
 
     private var startMs = 0L
+    private var lastRaw = 0f
     private val settleSamples = ArrayList<Pair<Long, Float>>()
     private val rawHistory = ArrayDeque<Pair<Long, Float>>()
     private val qualified = mutableSetOf<TouchContactLevel>()
@@ -70,21 +72,62 @@ internal class TouchAimContactTracker(private val config: () -> TouchAimContactC
         qualified.clear()
     }
 
-    /** Returns the gated target level for one raw sample; [currentLevel] drives hysteresis. */
-    fun onSample(raw: Float, timeMs: Long, currentLevel: TouchContactLevel): TouchContactLevel {
+    /**
+     * Returns the gated target level for one raw sample; [currentLevel] drives hysteresis. Stages in
+     * [blockedStarts] (the finger is moving) can't start: one already on stays allowed, and a quick
+     * rise seen while its start is blocked doesn't count.
+     */
+    fun onSample(
+        raw: Float,
+        timeMs: Long,
+        currentLevel: TouchContactLevel,
+        blockedStarts: Set<TouchContactLevel> = emptySet()
+    ): TouchContactLevel {
         val c = config()
         score = if (hasScore) {
             val alpha = if (raw < score && c.easeOffSmoothing != null) c.easeOffSmoothing else c.riseSmoothing
             score + alpha.coerceIn(0.05f, 1f) * (raw - score)
         } else raw
         hasScore = true
+        lastRaw = raw
         rememberRaw(raw, timeMs, c)
 
         val thresholds = thresholds(raw, timeMs, c) ?: return TouchContactLevel.AIM_ONLY
+        return gatedTarget(raw, timeMs, currentLevel, blockedStarts, thresholds, c)
+    }
+
+    /**
+     * Checks the last sample again without adding one, for when a still finger sends no MOVE after
+     * the movement block ends. Null before the first sample or while growth is still settling.
+     */
+    fun reevaluate(
+        timeMs: Long,
+        currentLevel: TouchContactLevel,
+        blockedStarts: Set<TouchContactLevel>
+    ): TouchContactLevel? {
+        if (!hasScore) return null
+        val c = config()
+        val thresholds = if (c.growth.enabled) growthThresholds(baseline ?: return null, c) else fixedThresholds(c)
+        return gatedTarget(lastRaw, timeMs, currentLevel, blockedStarts, thresholds, c)
+    }
+
+    private fun gatedTarget(
+        raw: Float,
+        timeMs: Long,
+        currentLevel: TouchContactLevel,
+        blockedStarts: Set<TouchContactLevel>,
+        thresholds: FloatArray,
+        c: TouchAimContactConfig
+    ): TouchContactLevel {
+        fun startBlocked(level: TouchContactLevel) = level in blockedStarts && level.rank > currentLevel.rank
         val hysteresis = c.hysteresis.coerceAtLeast(0f)
         STAGES.forEachIndexed { index, level ->
             val options = c.options(level) ?: return@forEachIndexed
             if (!options.requiresQuickRise) return@forEachIndexed
+            if (startBlocked(level)) {
+                qualified.remove(level) // a quick rise while moving doesn't count
+                return@forEachIndexed
+            }
             val threshold = thresholds[index]
             if (maxOf(score, raw) < (threshold - hysteresis).coerceAtLeast(0f)) qualified.remove(level)
             if (level !in qualified && raw >= threshold) {
@@ -101,7 +144,8 @@ internal class TouchAimContactTracker(private val config: () -> TouchAimContactC
             highThreshold = thresholds[2],
             hysteresis = hysteresis
         )
-        return STAGES.lastOrNull { it.rank <= target.rank && isAllowed(it) } ?: TouchContactLevel.AIM_ONLY
+        return STAGES.lastOrNull { it.rank <= target.rank && isAllowed(it) && !startBlocked(it) }
+            ?: TouchContactLevel.AIM_ONLY
     }
 
     /** A stage that needs a quick rise is allowed only after one was seen in its range. */
@@ -118,12 +162,20 @@ internal class TouchAimContactTracker(private val config: () -> TouchAimContactC
         while (rawHistory.size > 1 && rawHistory.first().first < timeMs - keepMs) rawHistory.removeFirst()
     }
 
+    private fun fixedThresholds(c: TouchAimContactConfig): FloatArray {
+        val low = c.lowThreshold.coerceAtLeast(0f)
+        val medium = c.mediumThreshold.coerceAtLeast(low)
+        return floatArrayOf(low, medium, c.highThreshold.coerceAtLeast(medium))
+    }
+
+    private fun growthThresholds(start: Float, c: TouchAimContactConfig): FloatArray {
+        val low = start + c.growth.lowGrowth.coerceAtLeast(0f)
+        val medium = (start + (c.mediumGrowthOverride ?: c.growth.mediumGrowth)).coerceAtLeast(low)
+        return floatArrayOf(low, medium, (start + c.growth.highGrowth).coerceAtLeast(medium))
+    }
+
     private fun thresholds(raw: Float, timeMs: Long, c: TouchAimContactConfig): FloatArray? {
-        if (!c.growth.enabled) {
-            val low = c.lowThreshold.coerceAtLeast(0f)
-            val medium = c.mediumThreshold.coerceAtLeast(low)
-            return floatArrayOf(low, medium, c.highThreshold.coerceAtLeast(medium))
-        }
+        if (!c.growth.enabled) return fixedThresholds(c)
         val start = baseline ?: run {
             val settleMs = c.growth.settleMs.coerceAtLeast(0L)
             if (timeMs < startMs + settleMs) {
@@ -140,11 +192,11 @@ internal class TouchAimContactTracker(private val config: () -> TouchAimContactC
             }
             settleSamples.clear()
             baseline = value
+            // The landing isn't a quick rise: from here, rises count only from this first measured sample.
+            while (rawHistory.size > 1) rawHistory.removeFirst()
             value
         }
-        val low = start + c.growth.lowGrowth.coerceAtLeast(0f)
-        val medium = (start + (c.mediumGrowthOverride ?: c.growth.mediumGrowth)).coerceAtLeast(low)
-        return floatArrayOf(low, medium, (start + c.growth.highGrowth).coerceAtLeast(medium))
+        return growthThresholds(start, c)
     }
 }
 

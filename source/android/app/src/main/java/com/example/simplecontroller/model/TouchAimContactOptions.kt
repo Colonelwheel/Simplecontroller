@@ -15,21 +15,38 @@ data class TouchAimStageOptions(
     /** Null or zero turns quick-rise gating off. Otherwise the score must climb this much... */
     val quickRiseAmount: Float? = null,
     /** ...within this many milliseconds when it enters the stage's range. */
-    val quickRiseWindowMs: Long = DEFAULT_QUICK_RISE_WINDOW_MS
+    val quickRiseWindowMs: Long = DEFAULT_QUICK_RISE_WINDOW_MS,
+    /**
+     * Null or zero turns it off. Otherwise the stage can't start while the finger is more than this
+     * many px from where it was at any moment in the last [noStartWhileMovingMs]. A stage already
+     * on stays on, and a quick rise seen while the start is blocked doesn't count.
+     */
+    val noStartWhileMovingPx: Float? = null,
+    val noStartWhileMovingMs: Long = DEFAULT_NO_START_WHILE_MOVING_MS
 ) {
     val requiresQuickRise: Boolean get() = (quickRiseAmount ?: 0f) > 0f
+
+    val blocksStartWhileMoving: Boolean get() = (noStartWhileMovingPx ?: 0f) > 0f
 
     fun validationError(stageName: String): String? = when {
         quickRiseAmount != null && (!quickRiseAmount.isFinite() || quickRiseAmount < 0f) ->
             "$stageName quick-rise amount must be 0 or more."
         quickRiseWindowMs !in 1L..MAX_QUICK_RISE_WINDOW_MS ->
             "$stageName quick-rise time must be 1 to $MAX_QUICK_RISE_WINDOW_MS ms."
+        noStartWhileMovingPx != null &&
+            (!noStartWhileMovingPx.isFinite() || noStartWhileMovingPx !in 0f..MAX_NO_START_MOVEMENT_PX) ->
+            "$stageName no-start movement must be blank or 0 to ${MAX_NO_START_MOVEMENT_PX.toInt()} px."
+        noStartWhileMovingMs !in 1L..MAX_NO_START_WHILE_MOVING_MS ->
+            "$stageName no-start movement time must be 1 to $MAX_NO_START_WHILE_MOVING_MS ms."
         else -> null
     }
 
     companion object {
         const val DEFAULT_QUICK_RISE_WINDOW_MS = 150L
         const val MAX_QUICK_RISE_WINDOW_MS = 2_000L
+        const val DEFAULT_NO_START_WHILE_MOVING_MS = 100L
+        const val MAX_NO_START_WHILE_MOVING_MS = 2_000L
+        const val MAX_NO_START_MOVEMENT_PX = 2_000f
     }
 }
 

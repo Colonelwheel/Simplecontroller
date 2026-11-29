@@ -13,6 +13,7 @@ import com.example.simplecontroller.model.TouchAimOutput
 import com.example.simplecontroller.model.TouchAimMode
 import com.example.simplecontroller.model.TouchAimSensorSample
 import com.example.simplecontroller.model.TouchStageAction
+import com.example.simplecontroller.model.touchAimStageOptions
 import com.example.simplecontroller.net.UdpClient
 import com.example.simplecontroller.net.PhoneOutputScope
 
@@ -76,6 +77,7 @@ class TouchAimHandler(
     private val contactTracker = TouchAimContactTracker(::contactConfig)
     private val latchTracker = TouchAimStageLatchTracker(::stageConfirmationMs)
     private val clickLock = TouchAimClickLockDetector { model.touchAimClickLock }
+    private val movement = TouchAimMovementTracker()
     private var clickLockLease: ButtonAimPayloadLease? = null
     private var appliedLatched: Set<TouchContactLevel> = emptySet()
     /** Latches kept from earlier touches while locked; they stay applied during the tap guard. */
@@ -221,6 +223,7 @@ class TouchAimHandler(
         }
         if (usesContactRuntime()) {
             contactTracker.start(event.eventTime)
+            movement.start(event.eventTime, event.getX(event.actionIndex), event.getY(event.actionIndex))
             carriedLatches = latchTracker.latched.toSet()
             if (clickLockEnabled()) {
                 val lockEvent = clickLock.onDown(
@@ -267,6 +270,11 @@ class TouchAimHandler(
         if (pointerIndex < 0) return
 
         for (historyIndex in 0 until event.historySize) {
+            trackStageMovement(
+                event.getHistoricalEventTime(historyIndex),
+                event.getHistoricalX(pointerIndex, historyIndex),
+                event.getHistoricalY(pointerIndex, historyIndex)
+            )
             updateScore(
                 event.getHistoricalSize(pointerIndex, historyIndex),
                 event.getHistoricalTouchMajor(pointerIndex, historyIndex),
@@ -274,6 +282,7 @@ class TouchAimHandler(
                 event.getHistoricalEventTime(historyIndex)
             )
         }
+        trackStageMovement(event.eventTime, event.getX(pointerIndex), event.getY(pointerIndex))
         updateScore(
             event.getSize(pointerIndex),
             event.getTouchMajor(pointerIndex),
@@ -658,8 +667,23 @@ class TouchAimHandler(
     private fun usesContactRuntime(): Boolean = !isTwoStateMode() && (
         model.touchScoreEaseOffSmoothing != null || model.touchGrowth.enabled || model.touchAimClickLock.enabled ||
             anyLatchOption() ||
-            listOf(model.touchLowOptions, model.touchMediumOptions, model.touchHighOptions).any { it.requiresQuickRise }
+            listOf(model.touchLowOptions, model.touchMediumOptions, model.touchHighOptions)
+                .any { it.requiresQuickRise || it.blocksStartWhileMoving }
         )
+
+    private fun modelStageOptions(level: TouchContactLevel) = model.touchAimStageOptions(level.rank)
+
+    private fun movementGateEnabled(): Boolean = !isTwoStateMode() &&
+        listOf(model.touchLowOptions, model.touchMediumOptions, model.touchHighOptions).any { it.blocksStartWhileMoving }
+
+    private fun trackStageMovement(timeMs: Long, x: Float, y: Float) {
+        if (!movementGateEnabled()) return
+        movement.onMove(timeMs, x, y, touchAimMovementKeepMs(::modelStageOptions))
+    }
+
+    /** Stages that can't start right now because the finger is moving. */
+    private fun movementBlockedStarts(timeMs: Long): Set<TouchContactLevel> =
+        if (movementGateEnabled()) touchAimMovementBlockedStarts(movement, ::modelStageOptions, timeMs) else emptySet()
 
     /** Latches and click lock share outputs, so they use the leased stage path. */
     private fun usesLeasedContactStages(): Boolean =
@@ -699,7 +723,7 @@ class TouchAimHandler(
         }
 
     private fun updateContactScore(rawScore: Float, timeMs: Long) {
-        val target = contactTracker.onSample(rawScore, timeMs, currentLevel)
+        val target = contactTracker.onSample(rawScore, timeMs, currentLevel, movementBlockedStarts(timeMs))
         currentScore = contactTracker.score
         hasScore = true
         stageConfirmation.onTarget(target, timeMs)
@@ -733,7 +757,11 @@ class TouchAimHandler(
             latchTracker.nextDeadlineMs(),
             if (clickLockEnabled()) clickLock.lockDeadlineMs() else null,
             // A still finger may send no MOVE when the tap guard ends, so wake up for it.
-            if (tapGuardEnabled()) clickLock.tapOrLockDeadlineMs(SystemClock.uptimeMillis()) else null
+            if (tapGuardEnabled()) clickLock.tapOrLockDeadlineMs(SystemClock.uptimeMillis()) else null,
+            // ...or when a stage stops being blocked because the finger stopped moving.
+            if (movementGateEnabled()) {
+                touchAimMovementStillDeadlineMs(movement, ::modelStageOptions, SystemClock.uptimeMillis())
+            } else null
         ).minOrNull() ?: return
         val generation = touchSessionGeneration
         val runnable = Runnable {
@@ -742,6 +770,13 @@ class TouchAimHandler(
                 activePointerId == MotionEvent.INVALID_POINTER_ID || !usesContactRuntime()
             ) return@Runnable
             val now = SystemClock.uptimeMillis()
+            if (movementGateEnabled()) {
+                // Check the last sample again: a stage blocked while moving may start now.
+                contactTracker.reevaluate(now, currentLevel, movementBlockedStarts(now))?.let { target ->
+                    stageConfirmation.onTarget(target, now)
+                    latchTracker.onTarget(target, now, latchableLevels(), contactTracker::isAllowed)
+                }
+            }
             stageConfirmation.onTime(now)
             latchTracker.onTime(now)
             if (clickLockEnabled() && clickLock.onTime(now) == TouchAimClickLockEvent.LOCKED) {

@@ -203,6 +203,21 @@ with none of them keeps the earlier code path unchanged.
   reading, while at or above that stage's threshold, rose at least the set amount
   within the set window. Dropping below threshold minus hysteresis requires a new
   quick rise. A blocked stage caps the target at the highest allowed lower stage.
+  With growth on, the landing never counts as a rise: readings from the settle
+  time are dropped when the starting size is measured, so a rise counts only from
+  the first reading after it. With fixed thresholds a fast landing still counts.
+  The amount and growth are separate: from a resting finger the larger of the two
+  decides, so an amount at or below the growth mainly sets how fast the end of the
+  squeeze must be.
+- **Can't start while moving (per stage, blank = off):** the stage can't start
+  while the finger is more than the set distance (px) from where it was at any
+  moment in the last set time (default 100 ms). A stage already on stays on and
+  can still drop; when the finger stops, the stage can start without a new touch
+  event. A quick rise seen while the start is blocked doesn't count, so a squeeze
+  must be within the quick-rise window once the finger is still (a fast flatten at
+  the start of a swipe can't bring the stage in when the swipe ends). Set it on
+  every stage that shouldn't start during swipes (for example Medium and High,
+  since High with Keep lower holds also holds Medium).
 - **Latch until lift (per stage):** once the stage is reached for its own Enter
   Stage Confirmation time, its commands stay held until the finger lifts, even if
   the reading falls. A latchable stage confirms on its own timer even while a
@@ -255,7 +270,7 @@ Full layouts, duplicate controls/pages, portable transfers, backups and reusable
 manual profiles preserve the new settings. Profiles with new tuning or modifier
 syntax require controller format 14, format 15 when R is stored, or format 16
 when D is stored, or format 17 when U or Macro Mode is stored. Dev's click lock,
-latch, growth, quick-rise and easing-off options require format 19 and manual
+latch, growth, quick-rise, can't-start-while-moving and easing-off options require format 19 and manual
 TouchAim profile schema 7 (format 18 and schema 6 belong to the Wizard test build
 and are rejected). Reusable libraries use conditional schema
 versions so older apps reject unsupported features before silently dropping them.
