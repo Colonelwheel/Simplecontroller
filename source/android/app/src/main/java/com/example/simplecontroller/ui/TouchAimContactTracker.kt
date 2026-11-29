@@ -14,7 +14,9 @@ internal data class TouchAimContactConfig(
     val growth: TouchAimGrowthSettings,
     val lowOptions: TouchAimStageOptions,
     val mediumOptions: TouchAimStageOptions,
-    val highOptions: TouchAimStageOptions
+    val highOptions: TouchAimStageOptions,
+    /** Growth mode: replaces Medium growth (e.g. while click lock is on); High never falls below it. */
+    val mediumGrowthOverride: Float? = null
 ) {
     fun options(level: TouchContactLevel): TouchAimStageOptions? = when (level) {
         TouchContactLevel.AIM_ONLY -> null
@@ -49,6 +51,19 @@ internal class TouchAimContactTracker(private val config: () -> TouchAimContactC
         startMs = timeMs
         score = 0f
         hasScore = false
+        baseline = null
+        settleSamples.clear()
+        rawHistory.clear()
+        qualified.clear()
+    }
+
+    /**
+     * Click lock engaged: growth measures from a new settle starting now, and earlier samples
+     * (the landing, the press used to hold still) no longer count toward a quick rise.
+     * The smoothed score continues unchanged.
+     */
+    fun restartGrowth(timeMs: Long) {
+        startMs = timeMs
         baseline = null
         settleSamples.clear()
         rawHistory.clear()
@@ -128,9 +143,29 @@ internal class TouchAimContactTracker(private val config: () -> TouchAimContactC
             value
         }
         val low = start + c.growth.lowGrowth.coerceAtLeast(0f)
-        val medium = (start + c.growth.mediumGrowth).coerceAtLeast(low)
+        val medium = (start + (c.mediumGrowthOverride ?: c.growth.mediumGrowth)).coerceAtLeast(low)
         return floatArrayOf(low, medium, (start + c.growth.highGrowth).coerceAtLeast(medium))
     }
+}
+
+internal data class TouchAimAppliedContact(val level: TouchContactLevel, val latched: Set<TouchContactLevel>)
+
+/**
+ * The level to apply: the confirmed stage raised to the highest latched stage. While [heldOff]
+ * (click-lock tap guard) no new stage starts, so only latches [carried] in from earlier touches
+ * apply; confirmation and latch timing keep running underneath.
+ */
+internal fun touchAimAppliedContact(
+    confirmed: TouchContactLevel,
+    latched: Set<TouchContactLevel>,
+    heldOff: Boolean,
+    carried: Set<TouchContactLevel>
+): TouchAimAppliedContact {
+    val applied = if (heldOff) latched.filterTo(linkedSetOf()) { it in carried } else latched.toSet()
+    val base = if (heldOff) TouchContactLevel.AIM_ONLY else confirmed
+    val latchedTop = applied.maxByOrNull { it.rank }
+    val level = if (latchedTop != null && latchedTop.rank > base.rank) latchedTop else base
+    return TouchAimAppliedContact(level, applied)
 }
 
 /**

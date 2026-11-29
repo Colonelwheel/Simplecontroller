@@ -69,7 +69,14 @@ data class TouchAimClickLockSettings(
     val tapMaxMovementPx: Float = 20f,
     val secondTapGapMs: Long = 120L,
     /** Zero locks as soon as the second touch lands. */
-    val holdToLockMs: Long = 380L
+    val holdToLockMs: Long = 380L,
+    /**
+     * While a still touch could be a click-lock tap (or a second touch waiting to lock), no stage
+     * starts. When the lock engages, growth and quick rise measure again from that moment.
+     */
+    val holdOffStagesDuringTaps: Boolean = true,
+    /** Growth mode only: Medium growth while click lock is on; null keeps the normal value. */
+    val lockedMediumGrowth: Float? = null
 ) {
     /**
      * Structural checks only, like other stage payloads: modifier syntax is checked with every
@@ -83,6 +90,9 @@ data class TouchAimClickLockSettings(
             "Click lock tap movement must be 1 to ${MAX_MOVEMENT_PX.toInt()} px."
         secondTapGapMs !in 20L..MAX_TIMING_MS -> "Click lock second-touch gap must be 20 to $MAX_TIMING_MS ms."
         holdToLockMs !in 0L..MAX_TIMING_MS -> "Click lock hold time must be 0 to $MAX_TIMING_MS ms."
+        lockedMediumGrowth != null &&
+            (!lockedMediumGrowth.isFinite() || lockedMediumGrowth !in 0f..MAX_LOCKED_GROWTH) ->
+            "Medium growth while locked must be blank or 0 to ${MAX_LOCKED_GROWTH.toInt()}."
         else -> null
     }
 
@@ -90,6 +100,7 @@ data class TouchAimClickLockSettings(
         const val MAX_TIMING_MS = 2_000L
         const val MAX_MOVEMENT_PX = 500f
         const val MAX_PAYLOAD_LENGTH = 1000
+        const val MAX_LOCKED_GROWTH = 100f
     }
 }
 

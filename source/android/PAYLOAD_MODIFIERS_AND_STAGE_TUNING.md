@@ -187,7 +187,8 @@ are shown only for Manual three-stage mode.
 
 ## Click lock, latch, growth and quick rise
 
-Dev only, Manual three-stage TouchAim. Every option is off by default; a control
+Dev only, Manual three-stage TouchAim. Every option is off by default (the
+click-lock tap guard is on, but only works while click lock is enabled); a control
 with none of them keeps the earlier code path unchanged.
 
 - **Smoothing when easing off (optional):** applies only while the score falls.
@@ -225,6 +226,20 @@ with none of them keeps the earlier code path unchanged.
   control tints and shows `LOCK`; lock vibrates 25 ms and unlock 15 ms. Edit
   mode, leaving the app, page changes, Release All and a cancelled touch hard-
   release the lock and cancel pending tails.
+- **Hold off stages during click-lock taps** (on by default; only active with
+  click lock): no new stage starts while a still touch could still be a clean
+  tap (until **Tap max time** passes or it moves more than **Tap max movement**),
+  or while an armed second touch waits to lock. Confirmation and latch timing run
+  underneath, so a squeeze already held when the tap time ends or the finger moves
+  applies at once; a tap's lift discards it. Latches kept from earlier touches
+  ("until click lock is off") stay held. When the lock engages, everything from
+  that touch is discarded: growth starts a new settle from the lock moment and
+  quick rise counts only later readings, so the press used to hold still is not
+  ADS. Cost: a still, fresh touch can't start a stage before Tap max time.
+- **Medium (ADS) growth while locked** (growth mode, blank = normal): replaces
+  Medium growth while click lock is on, including the locking touch after it locks
+  and every retouch. High never sits below it, so reaching High (with Keep lower
+  holds) can't bring Medium in earlier.
 
 Latches and click lock use the reversible leased stage path, so every stage
 command must be releasable while either is enabled. The click lock command is

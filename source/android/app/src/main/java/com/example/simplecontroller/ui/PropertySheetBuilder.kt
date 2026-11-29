@@ -180,7 +180,9 @@ class PropertySheetBuilder(
         val clickLockTapMax: EditText,
         val clickLockTapMovement: EditText,
         val clickLockGap: EditText,
-        val clickLockHold: EditText
+        val clickLockHold: EditText,
+        val clickLockHoldOffStages: CheckBox,
+        val clickLockMediumGrowth: EditText
     )
 
     private data class ButtonAimComponents(
@@ -1648,6 +1650,18 @@ class PropertySheetBuilder(
         val clickLockHold = addLongField(
             clickLockContainer, "Hold still to lock (ms, 0 = lock on second touch)", lockSettings.holdToLockMs
         )
+        val clickLockHoldOffStages = addCheckBox(
+            clickLockContainer,
+            "Hold off stages during click-lock taps (growth measures again when the lock engages)",
+            lockSettings.holdOffStagesDuringTaps
+        )
+        clickLockContainer.addView(TextView(context).apply {
+            text = "Medium (ADS) growth while locked (growth mode, blank = normal)"
+        })
+        val clickLockMediumGrowth = addTextField(
+            clickLockContainer, lockSettings.lockedMediumGrowth?.let { "%.3f".format(it) }.orEmpty(),
+            "Blank = normal", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        ).apply { setSingleLine(true) }
         fun updateClickLockVisibility() {
             clickLockContainer.visibility = if (clickLockEnabled.isChecked) View.VISIBLE else View.GONE
         }
@@ -1669,7 +1683,9 @@ class PropertySheetBuilder(
             clickLockTapMax = clickLockTapMax,
             clickLockTapMovement = clickLockTapMovement,
             clickLockGap = clickLockGap,
-            clickLockHold = clickLockHold
+            clickLockHold = clickLockHold,
+            clickLockHoldOffStages = clickLockHoldOffStages,
+            clickLockMediumGrowth = clickLockMediumGrowth
         )
 
         fun updateModeVisibility(position: Int) {
@@ -2528,6 +2544,11 @@ class PropertySheetBuilder(
         model.touchHighOptions = readStage(fields.highOptions, model.touchHighOptions)
 
         val previousLock = model.touchAimClickLock
+        val lockedGrowthText = fields.clickLockMediumGrowth.text.toString().trim()
+        val lockedMediumGrowth = if (lockedGrowthText.isEmpty()) null else
+            lockedGrowthText.toFloatOrNull()?.takeIf(Float::isFinite)
+                ?.coerceIn(0f, TouchAimClickLockSettings.MAX_LOCKED_GROWTH)
+                ?: previousLock.lockedMediumGrowth // unreadable entry keeps the old value
         model.touchAimClickLock = TouchAimClickLockSettings(
             enabled = fields.clickLockEnabled.isChecked,
             payload = fields.clickLockPayload.text.toString().trim()
@@ -2537,7 +2558,9 @@ class PropertySheetBuilder(
             tapMaxMovementPx = fields.clickLockTapMovement.floatValue(previousLock.tapMaxMovementPx)
                 .coerceIn(1f, TouchAimClickLockSettings.MAX_MOVEMENT_PX),
             secondTapGapMs = fields.clickLockGap.longIn(previousLock.secondTapGapMs, 20L..TouchAimClickLockSettings.MAX_TIMING_MS),
-            holdToLockMs = fields.clickLockHold.longIn(previousLock.holdToLockMs, 0L..TouchAimClickLockSettings.MAX_TIMING_MS)
+            holdToLockMs = fields.clickLockHold.longIn(previousLock.holdToLockMs, 0L..TouchAimClickLockSettings.MAX_TIMING_MS),
+            holdOffStagesDuringTaps = fields.clickLockHoldOffStages.isChecked,
+            lockedMediumGrowth = lockedMediumGrowth
         )
 
         // Latches and click lock share outputs through the reversible stage path, so every stage

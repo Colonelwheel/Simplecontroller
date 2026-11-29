@@ -78,6 +78,8 @@ class TouchAimHandler(
     private val clickLock = TouchAimClickLockDetector { model.touchAimClickLock }
     private var clickLockLease: ButtonAimPayloadLease? = null
     private var appliedLatched: Set<TouchContactLevel> = emptySet()
+    /** Latches kept from earlier touches while locked; they stay applied during the tap guard. */
+    private var carriedLatches: Set<TouchContactLevel> = emptySet()
 
     val isClickLocked: Boolean
         get() = clickLock.isLocked
@@ -219,12 +221,13 @@ class TouchAimHandler(
         }
         if (usesContactRuntime()) {
             contactTracker.start(event.eventTime)
+            carriedLatches = latchTracker.latched.toSet()
             if (clickLockEnabled()) {
                 val lockEvent = clickLock.onDown(
                     event.eventTime, event.getX(event.actionIndex), event.getY(event.actionIndex)
                 )
                 if (lockEvent == TouchAimClickLockEvent.LOCKED) {
-                    engageClickLock()
+                    engageClickLock(event.eventTime)
                 } else if (clickLock.isLocked && !model.touchAimClickLock.holdBetweenTouches) {
                     // "Only while touching": each touch during the lock holds the command again.
                     activateClickLockPayload()
@@ -642,6 +645,11 @@ class TouchAimHandler(
 
     private fun clickLockEnabled(): Boolean = !isTwoStateMode() && model.touchAimClickLock.enabled
 
+    private fun tapGuardEnabled(): Boolean = clickLockEnabled() && model.touchAimClickLock.holdOffStagesDuringTaps
+
+    /** No new stage starts while this touch could still be a click-lock tap or is waiting to lock. */
+    private fun stagesHeldOff(timeMs: Long): Boolean = tapGuardEnabled() && clickLock.couldBeTapOrLock(timeMs)
+
     private fun anyLatchOption(): Boolean =
         listOf(model.touchLowOptions, model.touchMediumOptions, model.touchHighOptions)
             .any { it.latchUntilLift || it.latchUntilClickLockOff }
@@ -667,7 +675,10 @@ class TouchAimHandler(
         growth = model.touchGrowth,
         lowOptions = model.touchLowOptions,
         mediumOptions = model.touchMediumOptions,
-        highOptions = model.touchHighOptions
+        highOptions = model.touchHighOptions,
+        mediumGrowthOverride = if (clickLockEnabled() && clickLock.isLocked) {
+            model.touchAimClickLock.lockedMediumGrowth
+        } else null
     )
 
     private fun contactPayloadValidationError(): String? {
@@ -693,17 +704,21 @@ class TouchAimHandler(
         hasScore = true
         stageConfirmation.onTarget(target, timeMs)
         latchTracker.onTarget(target, timeMs, latchableLevels(), contactTracker::isAllowed)
-        applyContactLevel()
+        applyContactLevel(timeMs)
         scheduleContactTimers()
         onStateChanged()
     }
 
-    /** The active level is the confirmed stage, raised to the highest latched stage. */
-    private fun applyContactLevel() {
-        val confirmed = stageConfirmation.confirmedLevel
-        val latchedTop = latchTracker.highestLatched()
-        val effective = if (latchedTop != null && latchedTop.rank > confirmed.rank) latchedTop else confirmed
-        val latched = latchTracker.latched.toSet()
+    /**
+     * The active level is the confirmed stage, raised to the highest latched stage. While the tap
+     * guard holds stages off, only latches carried in from earlier touches apply. Confirmation and
+     * latch timing keep running underneath, so a squeeze already held when the guard ends by time
+     * or movement applies at once; a lock or a lift discards it instead.
+     */
+    private fun applyContactLevel(timeMs: Long) {
+        val (effective, latched) = touchAimAppliedContact(
+            stageConfirmation.confirmedLevel, latchTracker.latched, stagesHeldOff(timeMs), carriedLatches
+        )
         if (effective != currentLevel || latched != appliedLatched) {
             appliedLatched = latched
             transitionTo(effective, latched)
@@ -716,7 +731,9 @@ class TouchAimHandler(
         val deadline = listOfNotNull(
             stageConfirmation.nextDeadlineMs(),
             latchTracker.nextDeadlineMs(),
-            if (clickLockEnabled()) clickLock.lockDeadlineMs() else null
+            if (clickLockEnabled()) clickLock.lockDeadlineMs() else null,
+            // A still finger may send no MOVE when the tap guard ends, so wake up for it.
+            if (tapGuardEnabled()) clickLock.tapOrLockDeadlineMs(SystemClock.uptimeMillis()) else null
         ).minOrNull() ?: return
         val generation = touchSessionGeneration
         val runnable = Runnable {
@@ -728,10 +745,10 @@ class TouchAimHandler(
             stageConfirmation.onTime(now)
             latchTracker.onTime(now)
             if (clickLockEnabled() && clickLock.onTime(now) == TouchAimClickLockEvent.LOCKED) {
-                engageClickLock()
+                engageClickLock(now)
                 if (generation != touchSessionGeneration) return@Runnable
             }
-            applyContactLevel()
+            applyContactLevel(now)
             onStateChanged()
             scheduleContactTimers()
         }
@@ -752,9 +769,15 @@ class TouchAimHandler(
         clickLock.onMove(event.getX(pointerIndex), event.getY(pointerIndex))
     }
 
-    private fun engageClickLock() {
+    private fun engageClickLock(timeMs: Long) {
         activateClickLockPayload()
         if (!clickLock.isLocked) return
+        if (tapGuardEnabled()) {
+            // The press used to hold still for the lock doesn't count: stages measure again from here.
+            contactTracker.restartGrowth(timeMs)
+            stageConfirmation.reset()
+            latchTracker.retainOnly(carriedLatches)
+        }
         onClickLockChanged(true)
         onStateChanged()
     }

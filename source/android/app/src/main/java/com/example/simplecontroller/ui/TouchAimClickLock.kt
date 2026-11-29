@@ -55,6 +55,23 @@ internal class TouchAimClickLockDetector(private val settings: () -> TouchAimCli
     fun lockDeadlineMs(): Long? =
         if (armed && fingerDown && !isLocked) downMs + settings().holdToLockMs.coerceAtLeast(0L) else null
 
+    /**
+     * True while the finger is down and this touch could still end as a clean tap, or is an armed
+     * second touch waiting to lock. The touch that engaged the lock is never a tap.
+     */
+    fun couldBeTapOrLock(timeMs: Long): Boolean {
+        if (!fingerDown || lockedDuringTouch) return false
+        val config = settings()
+        if (movedTooMuch(config)) return false
+        return armed || timeMs - downMs <= config.tapMaxMs
+    }
+
+    /** When [couldBeTapOrLock] ends by time alone (tap time passed, or the lock engages). */
+    fun tapOrLockDeadlineMs(timeMs: Long): Long? {
+        if (!couldBeTapOrLock(timeMs)) return null
+        return lockDeadlineMs() ?: (downMs + settings().tapMaxMs + 1)
+    }
+
     fun onTime(timeMs: Long): TouchAimClickLockEvent? {
         val deadline = lockDeadlineMs() ?: return null
         if (timeMs < deadline || movedTooMuch(settings())) return null
