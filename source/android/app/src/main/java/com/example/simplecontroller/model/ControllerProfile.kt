@@ -17,7 +17,10 @@ const val PAYLOAD_MODIFIERS_CONTROLLER_PROFILE_FORMAT_VERSION = 14
 const val REPEAT_PAYLOAD_CONTROLLER_PROFILE_FORMAT_VERSION = 15
 const val DELAY_PAYLOAD_CONTROLLER_PROFILE_FORMAT_VERSION = 16
 const val RELEASE_PAYLOAD_CONTROLLER_PROFILE_FORMAT_VERSION = 17
-const val MAX_SUPPORTED_CONTROLLER_PROFILE_FORMAT_VERSION = RELEASE_PAYLOAD_CONTROLLER_PROFILE_FORMAT_VERSION
+/** Format 18 is used by the separate Wizard test build for a different setting; never accept it here. */
+const val RESERVED_WIZARD_CONTROLLER_PROFILE_FORMAT_VERSION = 18
+const val TOUCH_AIM_CONTACT_OPTIONS_CONTROLLER_PROFILE_FORMAT_VERSION = 19
+const val MAX_SUPPORTED_CONTROLLER_PROFILE_FORMAT_VERSION = TOUCH_AIM_CONTACT_OPTIONS_CONTROLLER_PROFILE_FORMAT_VERSION
 
 @Serializable
 data class ControllerPage(
@@ -38,6 +41,8 @@ data class ControllerProfile(
 
 /** Keep legacy-only files readable by earlier apps; new mouse controls require an aware reader. */
 fun ControllerProfile.requiredFormatVersion(): Int = when {
+    pages.any { page -> page.controls.any(Control::hasTouchAimContactOptions) } ->
+        TOUCH_AIM_CONTACT_OPTIONS_CONTROLLER_PROFILE_FORMAT_VERSION
     pages.any { page -> page.controls.any { control ->
         control.macroModeEnabled || control.actionPayloads().any(PayloadModifiers::hasReleaseModifiers)
     } || page.floatingZones.any { it.ring?.actionPayloads()?.any(PayloadModifiers::hasReleaseModifiers) == true } } ->

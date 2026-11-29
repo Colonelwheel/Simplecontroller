@@ -141,7 +141,9 @@ object TouchAimManualProfileStore {
             TouchAimManualProfile.PAYLOAD_MODIFIERS_SCHEMA_VERSION, stageTuning = true,
             repeatVersion = TouchAimManualProfile.REPEAT_PAYLOAD_SCHEMA_VERSION,
             delayVersion = TouchAimManualProfile.DELAY_PAYLOAD_SCHEMA_VERSION,
-            releaseVersion = TouchAimManualProfile.RELEASE_PAYLOAD_SCHEMA_VERSION) }
+            releaseVersion = TouchAimManualProfile.RELEASE_PAYLOAD_SCHEMA_VERSION,
+            contactOptionsVersion = TouchAimManualProfile.CONTACT_OPTIONS_SCHEMA_VERSION,
+            unsupportedVersions = setOf(TouchAimManualProfile.RESERVED_WIZARD_SCHEMA_VERSION)) }
     )
 
     fun list(context: Context): List<TouchAimManualProfile> = store.list(context)

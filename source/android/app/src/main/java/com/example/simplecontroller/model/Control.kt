@@ -250,6 +250,13 @@ data class Control(
     var touchLowEnterConfirmationMs: Long = 0L,
     var touchMediumEnterConfirmationMs: Long = 0L,
     var touchHighEnterConfirmationMs: Long = 0L,
+    /** Format 19 manual three-stage options; null/defaults keep the earlier behavior. */
+    var touchScoreEaseOffSmoothing: Float? = null,
+    var touchGrowth: TouchAimGrowthSettings = TouchAimGrowthSettings(),
+    var touchLowOptions: TouchAimStageOptions = TouchAimStageOptions(),
+    var touchMediumOptions: TouchAimStageOptions = TouchAimStageOptions(),
+    var touchHighOptions: TouchAimStageOptions = TouchAimStageOptions(),
+    var touchAimClickLock: TouchAimClickLockSettings = TouchAimClickLockSettings(),
     var touchStickFullSpeed: Float = 900f,
     var touchInvertY: Boolean = false,
     var touchUseResponseCurve: Boolean = false,

@@ -257,7 +257,9 @@ private fun requireNestedVersions(objectValue: JsonObject) {
                     TouchAimManualProfile.PAYLOAD_MODIFIERS_SCHEMA_VERSION, stageTuning = true,
                     repeatVersion = TouchAimManualProfile.REPEAT_PAYLOAD_SCHEMA_VERSION,
                     delayVersion = TouchAimManualProfile.DELAY_PAYLOAD_SCHEMA_VERSION,
-                    releaseVersion = TouchAimManualProfile.RELEASE_PAYLOAD_SCHEMA_VERSION)
+                    releaseVersion = TouchAimManualProfile.RELEASE_PAYLOAD_SCHEMA_VERSION,
+                    contactOptionsVersion = TouchAimManualProfile.CONTACT_OPTIONS_SCHEMA_VERSION,
+                    unsupportedVersions = setOf(TouchAimManualProfile.RESERVED_WIZARD_SCHEMA_VERSION))
                 "buttonAimProfiles" -> requirePayloadFeatureSchema(itemObject, label, current,
                     ButtonAimProfile.PAYLOAD_MODIFIERS_SCHEMA_VERSION,
                     legacyVersion = ButtonAimProfile.LEGACY_SCHEMA_VERSION,

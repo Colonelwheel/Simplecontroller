@@ -13,6 +13,9 @@ import com.example.simplecontroller.model.REPEAT_PAYLOAD_CONTROLLER_PROFILE_FORM
 import com.example.simplecontroller.model.DELAY_PAYLOAD_CONTROLLER_PROFILE_FORMAT_VERSION
 import com.example.simplecontroller.model.RELEASE_PAYLOAD_CONTROLLER_PROFILE_FORMAT_VERSION
 import com.example.simplecontroller.model.stageTouchAimTuningValidationError
+import com.example.simplecontroller.model.touchAimContactOptionsValidationError
+import com.example.simplecontroller.model.RESERVED_WIZARD_CONTROLLER_PROFILE_FORMAT_VERSION
+import com.example.simplecontroller.model.TOUCH_AIM_CONTACT_OPTIONS_CONTROLLER_PROFILE_FORMAT_VERSION
 import com.example.simplecontroller.model.actionPayloads
 import com.example.simplecontroller.model.payloadModifiersValidationError
 import com.example.simplecontroller.model.Control
@@ -115,8 +118,8 @@ fun decodeControllerProfile(text: String, profileName: String): ControllerProfil
     if (normalizedText.trimStart().startsWith("[")) {
         val rawControls = json.parseToJsonElement(normalizedText)
         require(!rawControls.hasPayloadModifierConfiguration() && !rawControls.hasStageTouchAimConfiguration() &&
-            !rawControls.hasButtonMacroConfiguration()) {
-            "Payload modifiers, Macro Mode and stage tuning require a versioned controller profile."
+            !rawControls.hasButtonMacroConfiguration() && !rawControls.hasTouchAimContactOptionConfiguration()) {
+            "Payload modifiers, Macro Mode, stage tuning and TouchAim click lock/latch options require a versioned controller profile."
         }
         val controls = json.decodeFromString<List<Control>>(normalizedText)
         val pageId = stableLegacyBasePageId(profileName)
@@ -155,6 +158,13 @@ fun decodeControllerProfile(text: String, profileName: String): ControllerProfil
 
 /** Check new saved behavior before typed decoding, including settings on inactive zones. */
 internal fun requireFloatingOptionsFormat(profile: JsonObject, version: Int) {
+    require(version != RESERVED_WIZARD_CONTROLLER_PROFILE_FORMAT_VERSION) {
+        "Profile format $version comes from the separate Wizard test build and isn't supported here."
+    }
+    require(version >= TOUCH_AIM_CONTACT_OPTIONS_CONTROLLER_PROFILE_FORMAT_VERSION ||
+        !profile.hasTouchAimContactOptionConfiguration()) {
+        "TouchAim click lock, latch, growth and easing-off smoothing require controller profile format $TOUCH_AIM_CONTACT_OPTIONS_CONTROLLER_PROFILE_FORMAT_VERSION."
+    }
     require(version >= RELEASE_PAYLOAD_CONTROLLER_PROFILE_FORMAT_VERSION ||
         (!profile.hasReleasePayloadConfiguration() && !profile.hasButtonMacroConfiguration())) {
         "Release payload modifiers and Macro Mode require controller profile format $RELEASE_PAYLOAD_CONTROLLER_PROFILE_FORMAT_VERSION."
@@ -568,6 +578,7 @@ fun validateControllerProfile(
         val controls = deepCopyControls(source.controls).mapIndexed { controlIndex, original ->
             var control = original
             control.stageTouchAimTuningValidationError()?.let { throw IllegalArgumentException(it) }
+            control.touchAimContactOptionsValidationError()?.let { throw IllegalArgumentException(it) }
             control.actionPayloads().payloadModifiersValidationError()?.let { throw IllegalArgumentException(it) }
             floatingLocalActionError(control)?.let { throw IllegalArgumentException(it) }
             require(control.cameraFollowStrengthPercent.isFinite() &&
@@ -700,6 +711,7 @@ fun validateControllerProfileForSave(profile: ControllerProfile): String? {
         }.exceptionOrNull()?.let { return it.message ?: "Orientation geometry is invalid." }
         page.controls.forEach { control ->
             control.stageTouchAimTuningValidationError()?.let { return it }
+            control.touchAimContactOptionsValidationError()?.let { return it }
             control.actionPayloads().payloadModifiersValidationError()?.let { return it }
             floatingLocalActionError(control)?.let { return it }
             if (!control.cameraFollowStrengthPercent.isFinite() ||

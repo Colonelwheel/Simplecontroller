@@ -185,13 +185,64 @@ Manual and calibrated two-state modes retain their existing Aim/Shoot
 sensitivities and entry/return confirmation settings. The new four-stage fields
 are shown only for Manual three-stage mode.
 
+## Click lock, latch, growth and quick rise
+
+Dev only, Manual three-stage TouchAim. Every option is off by default; a control
+with none of them keeps the earlier code path unchanged.
+
+- **Smoothing when easing off (optional):** applies only while the score falls.
+  Blank keeps symmetric Score smoothing. A lower value lets readings rise fast and
+  fall slowly.
+- **Use growth from first touch:** the starting size is the average reading over
+  the last third of the **Settle time** after touch-down. No level can start
+  during the settle time. Low/Medium/High then turn on at the starting size plus
+  their growth amounts; Hysteresis applies as before. Fixed and growth thresholds
+  are saved separately, and only the active set is shown in the editor.
+- **Ignore slow rises (per stage):** a stage can start only after the unsmoothed
+  reading, while at or above that stage's threshold, rose at least the set amount
+  within the set window. Dropping below threshold minus hysteresis requires a new
+  quick rise. A blocked stage caps the target at the highest allowed lower stage.
+- **Latch until lift (per stage):** once the stage is reached for its own Enter
+  Stage Confirmation time, its commands stay held until the finger lifts, even if
+  the reading falls. A latchable stage confirms on its own timer even while a
+  higher stage's longer confirmation is pending, so a quick squeeze can latch
+  Medium while High (for example RT with 1000 ms confirmation) still requires the
+  squeeze to be kept. The active level and stage sensitivity use the higher of the
+  confirmed stage and the highest latched stage.
+- **During click lock, latch until click lock is off (per stage):** while click
+  lock is on, the stage latches and stays held across lifts until click lock turns
+  off. Outside click lock this option does nothing by itself.
+- **Click lock:** ported from the touchpad's UR-style click lock. Tap (at most
+  **Tap max time**, default 180 ms, and **Tap max movement**, default 20 px), touch
+  again within the **Second-touch gap** (default 120 ms) and hold still for **Hold
+  still to lock** (default 380 ms; 0 locks on the second touch-down). A clean tap
+  unlocks; an unlock tap never primes a new lock and a 120 ms cooldown follows.
+  Movement is the largest per-axis distance during the touch. The **Click lock
+  command** accepts several commands and the same modifiers as stage payloads
+  (releasable outputs only). With **Keep holding between touches** it stays held
+  until unlock; without it the command is held only while touching and released
+  at each lift (an unlock tap therefore holds it briefly before release). The
+  control tints and shows `LOCK`; lock vibrates 25 ms and unlock 15 ms. Edit
+  mode, leaving the app, page changes, Release All and a cancelled touch hard-
+  release the lock and cancel pending tails.
+
+Latches and click lock use the reversible leased stage path, so every stage
+command must be releasable while either is enabled. The click lock command is
+an ALTERNATE lease: if it shares an output with a stage (for example RT), the
+output stays held until both release it. `D` counts from lock-on, `R` repeats
+while locked, `HRD`/`SOR` run at a normal unlock (or each lift in only-while-
+touching mode), and hard release cancels them.
+
 ## Saved data and transport
 
 Old layouts default to inherited sensitivities and zero new confirmations.
 Full layouts, duplicate controls/pages, portable transfers, backups and reusable
 manual profiles preserve the new settings. Profiles with new tuning or modifier
 syntax require controller format 14, format 15 when R is stored, or format 16
-when D is stored, or format 17 when U or Macro Mode is stored. Reusable libraries use conditional schema
+when D is stored, or format 17 when U or Macro Mode is stored. Dev's click lock,
+latch, growth, quick-rise and easing-off options require format 19 and manual
+TouchAim profile schema 7 (format 18 and schema 6 belong to the Wizard test build
+and are rejected). Reusable libraries use conditional schema
 versions so older apps reject unsupported features before silently dropping them.
 
 Modifiers execute in Android. Receivers receive the existing plain commands;

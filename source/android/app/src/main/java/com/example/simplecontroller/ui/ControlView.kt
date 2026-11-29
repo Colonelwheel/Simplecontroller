@@ -372,6 +372,11 @@ class ControlView(
                 onMouseAimEngaged = ::engageMouseSuppression,
                 onPayloadError = { reason ->
                     Toast.makeText(context, "TouchAim: $reason", Toast.LENGTH_SHORT).show()
+                },
+                // Same feedback as the touchpad click lock: 25 ms on lock, 15 ms on unlock.
+                onClickLockChanged = { locked ->
+                    triggerStrongVibration(if (locked) 25L else 15L)
+                    invalidate()
                 }
             )
         } else {
@@ -578,6 +583,12 @@ class ControlView(
         paint.style = Style.FILL
         paint.color = ContextCompat.getColor(context, R.color.touchpad_blue)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        val clickLocked = touchAimHandler?.isClickLocked == true
+        if (clickLocked) {
+            // Tint the whole surface so an active click lock is obvious before the next touch.
+            paint.color = Color.argb(90, 218, 73, 73)
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        }
 
         paint.style = Style.STROKE
         paint.strokeWidth = 5f
@@ -598,7 +609,8 @@ class ControlView(
         paint.textSize = (min(width, height) * 0.09f).coerceIn(20f, 42f)
         val score = touchAimHandler?.currentScore ?: 0f
         val stateLabel = if (isTwoStateShooting) "SHOOT" else level.displayName
-        canvas.drawText("$stateLabel  ${"%.2f".format(score)}", cx, height - 14f, paint)
+        val lockLabel = if (clickLocked) "LOCK " else ""
+        canvas.drawText("$lockLabel$stateLabel  ${"%.2f".format(score)}", cx, height - 14f, paint)
         paint.textAlign = Paint.Align.LEFT
         paint.typeface = android.graphics.Typeface.DEFAULT
     }

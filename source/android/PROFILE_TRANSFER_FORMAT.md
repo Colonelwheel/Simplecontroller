@@ -100,7 +100,12 @@ transport settings, theme, the current-profile preference, and other app/device 
 
 - Transfer version: `1`
 - Maximum backup version: `3`; writers use `3` when the full-ring preset library is present, `2` for boost profiles without full-ring presets, otherwise `1`. Historical backups 1 and 2 remain readable. Nonempty boost libraries require at least version 2; nonempty full-ring preset libraries require version 3. Future envelope and nested preset versions are rejected before decoding.
-- Maximum nested controller-profile format: `17` (formats `2` through `16` remain importable)
+- Maximum nested controller-profile format: `19` on dev (formats `2` through `17` remain importable).
+  Format `18` is reserved for the separate Wizard test build and is rejected, so its settings are never
+  silently dropped.
+- Writers use `19` when a control stores any manual three-stage TouchAim contact option (click lock,
+  per-stage latch or quick rise, growth thresholds or easing-off smoothing), including inactive
+  non-default values. Raw preflight compares each option object with its defaults before typed decoding.
 - Writers use `17` only when U is stored or `macroModeEnabled` is true, including
   inactive configuration. The new Boolean defaults to false and is preserved
   through full profiles, duplicates, transfers and backups. Button Aim profile
@@ -150,6 +155,9 @@ times. Writers select those versions only when needed; historical schemas remain
 readable. Missing stage sensitivity overrides inherit the original sensitivity;
 missing confirmation times are zero. Unsupported or under-versioned nested
 features are rejected before application. See `PAYLOAD_MODIFIERS_AND_STAGE_TUNING.md`.
+
+The dev TouchAim contact options require manual TouchAim profile schema 7; schema 6 is reserved for the
+Wizard test build and rejected. Calibration profiles do not carry these options.
 
 An R repeat modifier conditionally requires manual TouchAim/calibration schema 3,
 Button Aim schema 7, Directional/Stick+ schema 4, named floating boost schema 5,

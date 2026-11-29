@@ -1,0 +1,120 @@
+package com.example.simplecontroller.model
+
+import kotlinx.serialization.Serializable
+
+/**
+ * Manual three-stage TouchAim options added with controller format 19. Every default keeps the
+ * earlier behavior, so a control only opts in when one of these values is changed.
+ */
+@Serializable
+data class TouchAimStageOptions(
+    /** Once this stage confirms, its commands stay held until the finger lifts. */
+    val latchUntilLift: Boolean = false,
+    /** While click lock is on, a latched stage stays held until click lock turns off. */
+    val latchUntilClickLockOff: Boolean = false,
+    /** Null or zero turns quick-rise gating off. Otherwise the score must climb this much... */
+    val quickRiseAmount: Float? = null,
+    /** ...within this many milliseconds when it enters the stage's range. */
+    val quickRiseWindowMs: Long = DEFAULT_QUICK_RISE_WINDOW_MS
+) {
+    val requiresQuickRise: Boolean get() = (quickRiseAmount ?: 0f) > 0f
+
+    fun validationError(stageName: String): String? = when {
+        quickRiseAmount != null && (!quickRiseAmount.isFinite() || quickRiseAmount < 0f) ->
+            "$stageName quick-rise amount must be 0 or more."
+        quickRiseWindowMs !in 1L..MAX_QUICK_RISE_WINDOW_MS ->
+            "$stageName quick-rise time must be 1 to $MAX_QUICK_RISE_WINDOW_MS ms."
+        else -> null
+    }
+
+    companion object {
+        const val DEFAULT_QUICK_RISE_WINDOW_MS = 150L
+        const val MAX_QUICK_RISE_WINDOW_MS = 2_000L
+    }
+}
+
+/** Optional thresholds measured as growth from the contact size shortly after landing. */
+@Serializable
+data class TouchAimGrowthSettings(
+    val enabled: Boolean = false,
+    /** The starting size is measured at the end of this settle time after touch-down. */
+    val settleMs: Long = 60L,
+    val lowGrowth: Float = 0.5f,
+    val mediumGrowth: Float = 1.0f,
+    val highGrowth: Float = 1.5f
+) {
+    fun validationError(): String? = when {
+        settleMs !in 0L..MAX_SETTLE_MS -> "Growth settle time must be 0 to $MAX_SETTLE_MS ms."
+        !lowGrowth.isFinite() || lowGrowth < 0f ||
+            !mediumGrowth.isFinite() || mediumGrowth < lowGrowth + MIN_GAP ||
+            !highGrowth.isFinite() || highGrowth < mediumGrowth + MIN_GAP ->
+            "Growth amounts must start at 0 or more and increase from Low to Medium to High."
+        else -> null
+    }
+
+    companion object {
+        const val MAX_SETTLE_MS = 2_000L
+        const val MIN_GAP = 0.01f
+    }
+}
+
+/** UR-style double-tap lock for a TouchAim command, defaulting to the touchpad's timings. */
+@Serializable
+data class TouchAimClickLockSettings(
+    val enabled: Boolean = false,
+    val payload: String = "RT:1.0",
+    /** True keeps the command held while the finger is lifted; false holds it only while touching. */
+    val holdBetweenTouches: Boolean = true,
+    val tapMaxMs: Long = 180L,
+    val tapMaxMovementPx: Float = 20f,
+    val secondTapGapMs: Long = 120L,
+    /** Zero locks as soon as the second touch lands. */
+    val holdToLockMs: Long = 380L
+) {
+    /**
+     * Structural checks only, like other stage payloads: modifier syntax is checked with every
+     * action payload, and a non-releasable command is reported by the editor and at touch time.
+     * A blank command is allowed (the lock can still keep stages latched until it turns off).
+     */
+    fun validationError(): String? = when {
+        payload.length > MAX_PAYLOAD_LENGTH -> "The click lock command is too long."
+        tapMaxMs !in 20L..MAX_TIMING_MS -> "Click lock tap time must be 20 to $MAX_TIMING_MS ms."
+        !tapMaxMovementPx.isFinite() || tapMaxMovementPx !in 1f..MAX_MOVEMENT_PX ->
+            "Click lock tap movement must be 1 to ${MAX_MOVEMENT_PX.toInt()} px."
+        secondTapGapMs !in 20L..MAX_TIMING_MS -> "Click lock second-touch gap must be 20 to $MAX_TIMING_MS ms."
+        holdToLockMs !in 0L..MAX_TIMING_MS -> "Click lock hold time must be 0 to $MAX_TIMING_MS ms."
+        else -> null
+    }
+
+    companion object {
+        const val MAX_TIMING_MS = 2_000L
+        const val MAX_MOVEMENT_PX = 500f
+        const val MAX_PAYLOAD_LENGTH = 1000
+    }
+}
+
+internal fun touchAimEaseOffSmoothingError(value: Float?): String? =
+    if (value != null && (!value.isFinite() || value !in 0.05f..1f)) {
+        "Easing-off smoothing must be blank or between 0.05 and 1."
+    } else null
+
+fun Control.touchAimStageOptions(level: Int): TouchAimStageOptions = when (level) {
+    0 -> touchLowOptions
+    1 -> touchMediumOptions
+    else -> touchHighOptions
+}
+
+/** Includes inactive mode settings so a portable profile never silently loses them. */
+fun Control.hasTouchAimContactOptions(): Boolean =
+    touchScoreEaseOffSmoothing != null ||
+        touchGrowth != TouchAimGrowthSettings() ||
+        listOf(touchLowOptions, touchMediumOptions, touchHighOptions).any { it != TouchAimStageOptions() } ||
+        touchAimClickLock != TouchAimClickLockSettings()
+
+fun Control.touchAimContactOptionsValidationError(): String? =
+    touchAimEaseOffSmoothingError(touchScoreEaseOffSmoothing)
+        ?: touchGrowth.validationError()
+        ?: touchLowOptions.validationError("Low")
+        ?: touchMediumOptions.validationError("Medium")
+        ?: touchHighOptions.validationError("High")
+        ?: touchAimClickLock.validationError()

@@ -35,6 +35,9 @@ import com.example.simplecontroller.model.DirectionalThresholds
 import com.example.simplecontroller.model.ExtendedBoostMode
 import com.example.simplecontroller.model.ExtendedBoostSettings
 import com.example.simplecontroller.model.TouchAimManualProfile
+import com.example.simplecontroller.model.TouchAimClickLockSettings
+import com.example.simplecontroller.model.TouchAimGrowthSettings
+import com.example.simplecontroller.model.TouchAimStageOptions
 import com.example.simplecontroller.model.captureButtonAimProfile
 import com.example.simplecontroller.model.captureStickDirectionalProfile
 import com.example.simplecontroller.model.captureManualTouchAimProfile
@@ -144,12 +147,40 @@ class PropertySheetBuilder(
         val manualShootOffThreshold: EditText,
         val twoStateSmoothing: EditText,
         val enterConfirmationMs: EditText,
-        val returnConfirmationMs: EditText
+        val returnConfirmationMs: EditText,
+        val contact: TouchAimContactComponents
     )
 
     private data class TouchAimStageTuningComponents(
         val sensitivity: EditText,
         val enterConfirmationMs: EditText
+    )
+
+    private data class TouchAimStageOptionComponents(
+        val latchUntilLift: CheckBox,
+        val latchUntilClickLockOff: CheckBox,
+        val quickRiseAmount: EditText,
+        val quickRiseWindowMs: EditText
+    )
+
+    /** Manual three-stage options stored with controller format 19. */
+    private data class TouchAimContactComponents(
+        val easeOffSmoothing: EditText,
+        val useGrowth: CheckBox,
+        val growthSettle: EditText,
+        val lowGrowth: EditText,
+        val mediumGrowth: EditText,
+        val highGrowth: EditText,
+        val lowOptions: TouchAimStageOptionComponents,
+        val mediumOptions: TouchAimStageOptionComponents,
+        val highOptions: TouchAimStageOptionComponents,
+        val clickLockEnabled: CheckBox,
+        val clickLockPayload: EditText,
+        val clickLockHoldBetween: CheckBox,
+        val clickLockTapMax: EditText,
+        val clickLockTapMovement: EditText,
+        val clickLockGap: EditText,
+        val clickLockHold: EditText
     )
 
     private data class ButtonAimComponents(
@@ -1514,11 +1545,44 @@ class PropertySheetBuilder(
         }
         addSectionTitle(threeStageContainer, "Manual three-stage settings")
         val smoothing = addDecimalField(threeStageContainer, "Score smoothing (0.05-1.0)", model.touchScoreSmoothing)
+        threeStageContainer.addView(TextView(context).apply {
+            text = "Smoothing when easing off (optional, 0.05-1.0)"
+        })
+        val easeOffSmoothing = addTextField(
+            threeStageContainer, model.touchScoreEaseOffSmoothing?.let { "%.3f".format(it) }.orEmpty(),
+            "Blank = same as Score smoothing",
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        ).apply { setSingleLine(true) }
 
         addSectionTitle(threeStageContainer, "Thresholds")
-        val lowThreshold = addDecimalField(threeStageContainer, "Low ON", model.touchLowThreshold)
-        val mediumThreshold = addDecimalField(threeStageContainer, "Medium ON", model.touchMediumThreshold)
-        val highThreshold = addDecimalField(threeStageContainer, "High ON", model.touchHighThreshold)
+        val useGrowth = addCheckBox(
+            threeStageContainer, "Use growth from first touch", model.touchGrowth.enabled
+        )
+        // Fixed and growth thresholds are stored separately; only the active set is shown.
+        val fixedThresholdContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            threeStageContainer.addView(this)
+        }
+        val lowThreshold = addDecimalField(fixedThresholdContainer, "Low ON", model.touchLowThreshold)
+        val mediumThreshold = addDecimalField(fixedThresholdContainer, "Medium ON", model.touchMediumThreshold)
+        val highThreshold = addDecimalField(fixedThresholdContainer, "High ON", model.touchHighThreshold)
+        val growthContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            threeStageContainer.addView(this)
+        }
+        growthContainer.addView(TextView(context).apply {
+            text = "Each level turns on when your contact grows this much past its size at the end of the settle time. No level can start during the settle time."
+        })
+        val growthSettle = addLongField(growthContainer, "Settle time (ms)", model.touchGrowth.settleMs)
+        val lowGrowth = addDecimalField(growthContainer, "Low growth", model.touchGrowth.lowGrowth)
+        val mediumGrowth = addDecimalField(growthContainer, "Medium growth", model.touchGrowth.mediumGrowth)
+        val highGrowth = addDecimalField(growthContainer, "High growth", model.touchGrowth.highGrowth)
+        fun updateGrowthVisibility() {
+            fixedThresholdContainer.visibility = if (useGrowth.isChecked) View.GONE else View.VISIBLE
+            growthContainer.visibility = if (useGrowth.isChecked) View.VISIBLE else View.GONE
+        }
+        useGrowth.setOnCheckedChangeListener { _, _ -> updateGrowthVisibility() }
+        updateGrowthVisibility()
         val hysteresis = addDecimalField(threeStageContainer, "Hysteresis", model.touchHysteresis)
         val keepLowerHolds = addCheckBox(
             threeStageContainer,
@@ -1541,6 +1605,7 @@ class PropertySheetBuilder(
         val lowTuning = addTouchAimStageTuning(
             threeStageContainer, model.touchLowSensitivity, model.touchLowEnterConfirmationMs
         )
+        val lowOptions = addTouchAimStageOptions(threeStageContainer, model.touchLowOptions)
 
         addSectionTitle(threeStageContainer, "Medium level")
         val mediumPayload = addCommandField(threeStageContainer, "Commands", model.touchMediumPayload)
@@ -1548,12 +1613,63 @@ class PropertySheetBuilder(
         val mediumTuning = addTouchAimStageTuning(
             threeStageContainer, model.touchMediumSensitivity, model.touchMediumEnterConfirmationMs
         )
+        val mediumOptions = addTouchAimStageOptions(threeStageContainer, model.touchMediumOptions)
 
         addSectionTitle(threeStageContainer, "High level")
         val highPayload = addCommandField(threeStageContainer, "Commands", model.touchHighPayload)
         val highAction = addActionChoice(threeStageContainer, model.touchHighAction)
         val highTuning = addTouchAimStageTuning(
             threeStageContainer, model.touchHighSensitivity, model.touchHighEnterConfirmationMs
+        )
+        val highOptions = addTouchAimStageOptions(threeStageContainer, model.touchHighOptions)
+
+        addSectionTitle(threeStageContainer, "Click lock")
+        val lockSettings = model.touchAimClickLock
+        val clickLockEnabled = addCheckBox(
+            threeStageContainer, "Click lock (double-tap, UR style)", lockSettings.enabled
+        )
+        val clickLockContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            threeStageContainer.addView(this)
+        }
+        clickLockContainer.addView(TextView(context).apply {
+            text = "Tap, then touch again and hold still to lock. A clean tap unlocks. The command accepts several commands and payload modifiers like a stage. Edit mode, leaving the app, page changes and Release All also unlock."
+        })
+        val clickLockPayload = addCommandField(clickLockContainer, "Click lock command", lockSettings.payload)
+        val clickLockHoldBetween = addCheckBox(
+            clickLockContainer, "Keep holding between touches (off = only while touching)",
+            lockSettings.holdBetweenTouches
+        )
+        val clickLockTapMax = addLongField(clickLockContainer, "Tap max time (ms)", lockSettings.tapMaxMs)
+        val clickLockTapMovement = addDecimalField(
+            clickLockContainer, "Tap max movement (px)", lockSettings.tapMaxMovementPx
+        )
+        val clickLockGap = addLongField(clickLockContainer, "Second-touch gap (ms)", lockSettings.secondTapGapMs)
+        val clickLockHold = addLongField(
+            clickLockContainer, "Hold still to lock (ms, 0 = lock on second touch)", lockSettings.holdToLockMs
+        )
+        fun updateClickLockVisibility() {
+            clickLockContainer.visibility = if (clickLockEnabled.isChecked) View.VISIBLE else View.GONE
+        }
+        clickLockEnabled.setOnCheckedChangeListener { _, _ -> updateClickLockVisibility() }
+        updateClickLockVisibility()
+        val contact = TouchAimContactComponents(
+            easeOffSmoothing = easeOffSmoothing,
+            useGrowth = useGrowth,
+            growthSettle = growthSettle,
+            lowGrowth = lowGrowth,
+            mediumGrowth = mediumGrowth,
+            highGrowth = highGrowth,
+            lowOptions = lowOptions,
+            mediumOptions = mediumOptions,
+            highOptions = highOptions,
+            clickLockEnabled = clickLockEnabled,
+            clickLockPayload = clickLockPayload,
+            clickLockHoldBetween = clickLockHoldBetween,
+            clickLockTapMax = clickLockTapMax,
+            clickLockTapMovement = clickLockTapMovement,
+            clickLockGap = clickLockGap,
+            clickLockHold = clickLockHold
         )
 
         fun updateModeVisibility(position: Int) {
@@ -1624,7 +1740,8 @@ class PropertySheetBuilder(
             manualShootOffThreshold = manualShootOffThreshold,
             twoStateSmoothing = twoStateSmoothing,
             enterConfirmationMs = enterConfirmationMs,
-            returnConfirmationMs = returnConfirmationMs
+            returnConfirmationMs = returnConfirmationMs,
+            contact = contact
         )
     }
 
@@ -2341,6 +2458,106 @@ class PropertySheetBuilder(
         return TouchAimStageTuningComponents(sensitivityField, confirmationField)
     }
 
+    /** Per-stage latch and quick-rise options (Low/Medium/High only). */
+    private fun addTouchAimStageOptions(
+        container: LinearLayout,
+        options: TouchAimStageOptions
+    ): TouchAimStageOptionComponents {
+        val latchUntilLift = addCheckBox(container, "Latch until lift", options.latchUntilLift)
+        val latchUntilClickLockOff = addCheckBox(
+            container, "During click lock, latch until click lock is off", options.latchUntilClickLockOff
+        )
+        container.addView(TextView(context).apply {
+            text = "Ignore slow rises: must rise at least (optional, blank = off)"
+        })
+        val quickRiseAmount = addTextField(
+            container, options.quickRiseAmount?.let { "%.3f".format(it) }.orEmpty(),
+            "Blank = off", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        ).apply { setSingleLine(true) }
+        val quickRiseWindow = addLongField(container, "...within (ms)", options.quickRiseWindowMs)
+        return TouchAimStageOptionComponents(latchUntilLift, latchUntilClickLockOff, quickRiseAmount, quickRiseWindow)
+    }
+
+    private fun addLongField(container: LinearLayout, label: String, value: Long): EditText {
+        container.addView(TextView(context).apply { text = label })
+        return addTextField(container, value.toString(), label, InputType.TYPE_CLASS_NUMBER)
+            .apply { setSingleLine(true) }
+    }
+
+    private fun saveTouchAimContactOptions(fields: TouchAimContactComponents) {
+        fun EditText.longIn(fallback: Long, range: LongRange): Long =
+            text.toString().trim().toLongOrNull()?.coerceIn(range) ?: fallback
+
+        val easeOffText = fields.easeOffSmoothing.text.toString().trim()
+        model.touchScoreEaseOffSmoothing = if (easeOffText.isEmpty()) null else
+            easeOffText.toFloatOrNull()?.takeIf(Float::isFinite)?.coerceIn(0.05f, 1f)
+                ?: model.touchScoreEaseOffSmoothing
+
+        val previousGrowth = model.touchGrowth
+        val lowGrowth = fields.lowGrowth.floatValue(previousGrowth.lowGrowth).coerceAtLeast(0f)
+        val mediumGrowth = max(fields.mediumGrowth.floatValue(previousGrowth.mediumGrowth), lowGrowth + 0.01f)
+        val highGrowth = max(fields.highGrowth.floatValue(previousGrowth.highGrowth), mediumGrowth + 0.01f)
+        model.touchGrowth = TouchAimGrowthSettings(
+            enabled = fields.useGrowth.isChecked,
+            settleMs = fields.growthSettle.longIn(previousGrowth.settleMs, 0L..TouchAimGrowthSettings.MAX_SETTLE_MS),
+            lowGrowth = lowGrowth,
+            mediumGrowth = mediumGrowth,
+            highGrowth = highGrowth
+        )
+
+        fun readStage(inputs: TouchAimStageOptionComponents, previous: TouchAimStageOptions): TouchAimStageOptions {
+            val riseText = inputs.quickRiseAmount.text.toString().trim()
+            val parsedRise = riseText.toFloatOrNull()?.takeIf(Float::isFinite)
+            val rise = when {
+                riseText.isEmpty() -> null
+                parsedRise == null -> previous.quickRiseAmount // unreadable entry keeps the old value
+                parsedRise > 0f -> parsedRise
+                else -> null // 0 or less turns it off
+            }
+            return TouchAimStageOptions(
+                latchUntilLift = inputs.latchUntilLift.isChecked,
+                latchUntilClickLockOff = inputs.latchUntilClickLockOff.isChecked,
+                quickRiseAmount = rise,
+                quickRiseWindowMs = inputs.quickRiseWindowMs.longIn(
+                    previous.quickRiseWindowMs, 1L..TouchAimStageOptions.MAX_QUICK_RISE_WINDOW_MS
+                )
+            )
+        }
+        model.touchLowOptions = readStage(fields.lowOptions, model.touchLowOptions)
+        model.touchMediumOptions = readStage(fields.mediumOptions, model.touchMediumOptions)
+        model.touchHighOptions = readStage(fields.highOptions, model.touchHighOptions)
+
+        val previousLock = model.touchAimClickLock
+        model.touchAimClickLock = TouchAimClickLockSettings(
+            enabled = fields.clickLockEnabled.isChecked,
+            payload = fields.clickLockPayload.text.toString().trim()
+                .take(TouchAimClickLockSettings.MAX_PAYLOAD_LENGTH),
+            holdBetweenTouches = fields.clickLockHoldBetween.isChecked,
+            tapMaxMs = fields.clickLockTapMax.longIn(previousLock.tapMaxMs, 20L..TouchAimClickLockSettings.MAX_TIMING_MS),
+            tapMaxMovementPx = fields.clickLockTapMovement.floatValue(previousLock.tapMaxMovementPx)
+                .coerceIn(1f, TouchAimClickLockSettings.MAX_MOVEMENT_PX),
+            secondTapGapMs = fields.clickLockGap.longIn(previousLock.secondTapGapMs, 20L..TouchAimClickLockSettings.MAX_TIMING_MS),
+            holdToLockMs = fields.clickLockHold.longIn(previousLock.holdToLockMs, 0L..TouchAimClickLockSettings.MAX_TIMING_MS)
+        )
+
+        // Latches and click lock share outputs through the reversible stage path, so every stage
+        // and the lock command must be releasable. Report it now instead of only at touch time.
+        val lock = model.touchAimClickLock
+        val usesSharedPath = lock.enabled ||
+            listOf(model.touchLowOptions, model.touchMediumOptions, model.touchHighOptions)
+                .any { it.latchUntilLift || it.latchUntilClickLockOff }
+        val problem = when {
+            lock.enabled && lock.payload.isNotBlank() ->
+                ButtonAimPayloadPolicy.stateValidationError(lock.payload)?.let { "Click lock command: $it" }
+            else -> null
+        } ?: if (usesSharedPath) {
+            listOf(model.touchLowPayload, model.touchMediumPayload, model.touchHighPayload)
+                .firstNotNullOfOrNull(ButtonAimPayloadPolicy::stateValidationError)
+                ?.let { "Latch/click lock stage commands: $it" }
+        } else null
+        problem?.let { Toast.makeText(context, "TouchAim: $it", Toast.LENGTH_LONG).show() }
+    }
+
     private fun addDecimalField(
         container: LinearLayout,
         label: String,
@@ -3034,6 +3251,7 @@ class PropertySheetBuilder(
         model.touchHighEnterConfirmationMs = parseStageConfirmationInput(
             fields.highTuning.enterConfirmationMs.text.toString(), model.touchHighEnterConfirmationMs
         )
+        saveTouchAimContactOptions(fields.contact)
         model.touchStickFullSpeed = fields.stickFullSpeed.floatValue(model.touchStickFullSpeed)
             .coerceAtLeast(1f)
         model.touchInvertY = fields.invertY.isChecked

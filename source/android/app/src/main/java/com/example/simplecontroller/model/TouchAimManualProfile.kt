@@ -23,8 +23,27 @@ data class TouchAimManualThreeStageSettings(
     val aimOnlyEnterConfirmationMs: Long = 0L,
     val lowEnterConfirmationMs: Long = 0L,
     val mediumEnterConfirmationMs: Long = 0L,
-    val highEnterConfirmationMs: Long = 0L
-)
+    val highEnterConfirmationMs: Long = 0L,
+    val easeOffSmoothing: Float? = null,
+    val growth: TouchAimGrowthSettings = TouchAimGrowthSettings(),
+    val lowOptions: TouchAimStageOptions = TouchAimStageOptions(),
+    val mediumOptions: TouchAimStageOptions = TouchAimStageOptions(),
+    val highOptions: TouchAimStageOptions = TouchAimStageOptions(),
+    val clickLock: TouchAimClickLockSettings = TouchAimClickLockSettings()
+) {
+    fun hasContactOptions(): Boolean = easeOffSmoothing != null ||
+        growth != TouchAimGrowthSettings() ||
+        listOf(lowOptions, mediumOptions, highOptions).any { it != TouchAimStageOptions() } ||
+        clickLock != TouchAimClickLockSettings()
+
+    fun contactOptionsValidationError(): String? =
+        touchAimEaseOffSmoothingError(easeOffSmoothing)
+            ?: growth.validationError()
+            ?: lowOptions.validationError("Low")
+            ?: mediumOptions.validationError("Medium")
+            ?: highOptions.validationError("High")
+            ?: clickLock.validationError()
+}
 
 @Serializable
 data class TouchAimManualTwoStateSettings(
@@ -69,13 +88,18 @@ data class TouchAimManualProfile(
         const val REPEAT_PAYLOAD_SCHEMA_VERSION = 3
         const val DELAY_PAYLOAD_SCHEMA_VERSION = 4
         const val RELEASE_PAYLOAD_SCHEMA_VERSION = 5
-        const val CURRENT_SCHEMA_VERSION = RELEASE_PAYLOAD_SCHEMA_VERSION
+        /** Schema 6 belongs to the separate Wizard test build; this app never reads or writes it. */
+        const val RESERVED_WIZARD_SCHEMA_VERSION = 6
+        const val CONTACT_OPTIONS_SCHEMA_VERSION = 7
+        const val CURRENT_SCHEMA_VERSION = CONTACT_OPTIONS_SCHEMA_VERSION
         const val MAX_NAME_LENGTH = 80
         const val MAX_PAYLOAD_LENGTH = 1000
     }
 
     fun validationError(): String? {
-        if (schemaVersion !in 1..CURRENT_SCHEMA_VERSION) return "This profile version is not supported."
+        if (schemaVersion !in 1..CURRENT_SCHEMA_VERSION || schemaVersion == RESERVED_WIZARD_SCHEMA_VERSION) {
+            return "This profile version is not supported."
+        }
         if (schemaVersion < requiredSchemaVersion()) return "The saved stage tuning or payload modifiers require manual TouchAim profile version ${requiredSchemaVersion()}."
         if (name.trim().isEmpty() || name.trim().length > MAX_NAME_LENGTH) {
             return "Choose a profile name from 1 to $MAX_NAME_LENGTH characters."
@@ -88,10 +112,12 @@ data class TouchAimManualProfile(
             stickDeadzonePx >= stickFullDisplacementPx) {
             return "The saved manual aim values are invalid."
         }
+        threeStage?.contactOptionsValidationError()?.let { return it }
         val payloads = listOfNotNull(
             threeStage?.lowPayload,
             threeStage?.mediumPayload,
             threeStage?.highPayload,
+            threeStage?.clickLock?.payload,
             twoState?.aimPayload,
             twoState?.shootPayload
         )
@@ -154,8 +180,9 @@ data class TouchAimManualProfile(
                 listOf(settings.aimOnlyEnterConfirmationMs, settings.lowEnterConfirmationMs,
                     settings.mediumEnterConfirmationMs, settings.highEnterConfirmationMs).any { it != 0L })
         val payloads = listOfNotNull(settings?.lowPayload, settings?.mediumPayload, settings?.highPayload,
-            twoState?.aimPayload, twoState?.shootPayload)
+            settings?.clickLock?.payload, twoState?.aimPayload, twoState?.shootPayload)
         return when {
+            settings?.hasContactOptions() == true -> CONTACT_OPTIONS_SCHEMA_VERSION
             payloads.any(PayloadModifiers::hasReleaseModifiers) -> RELEASE_PAYLOAD_SCHEMA_VERSION
             payloads.any(PayloadModifiers::hasDelayModifiers) -> DELAY_PAYLOAD_SCHEMA_VERSION
             payloads.any(PayloadModifiers::hasRepeatModifiers) -> REPEAT_PAYLOAD_SCHEMA_VERSION
@@ -200,6 +227,12 @@ data class TouchAimManualProfile(
                 control.touchLowEnterConfirmationMs = settings.lowEnterConfirmationMs
                 control.touchMediumEnterConfirmationMs = settings.mediumEnterConfirmationMs
                 control.touchHighEnterConfirmationMs = settings.highEnterConfirmationMs
+                control.touchScoreEaseOffSmoothing = settings.easeOffSmoothing
+                control.touchGrowth = settings.growth
+                control.touchLowOptions = settings.lowOptions
+                control.touchMediumOptions = settings.mediumOptions
+                control.touchHighOptions = settings.highOptions
+                control.touchAimClickLock = settings.clickLock
             }
 
             TouchAimMode.MANUAL_TWO_STATE -> checkNotNull(twoState).also { settings ->
@@ -271,7 +304,13 @@ fun Control.captureManualTouchAimProfile(
                 touchAimAimOnlyEnterConfirmationMs,
                 touchLowEnterConfirmationMs,
                 touchMediumEnterConfirmationMs,
-                touchHighEnterConfirmationMs
+                touchHighEnterConfirmationMs,
+                easeOffSmoothing = touchScoreEaseOffSmoothing,
+                growth = touchGrowth,
+                lowOptions = touchLowOptions,
+                mediumOptions = touchMediumOptions,
+                highOptions = touchHighOptions,
+                clickLock = touchAimClickLock
             )
         } else null,
         twoState = if (touchAimMode == TouchAimMode.MANUAL_TWO_STATE) {

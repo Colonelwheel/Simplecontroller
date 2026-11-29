@@ -35,10 +35,12 @@ internal class TouchAimStagePayloadController(
         stages: List<TouchAimPayloadStage>,
         next: TouchContactLevel,
         keepLowerHolds: Boolean,
-        enteredPressLevels: Set<TouchContactLevel>
+        enteredPressLevels: Set<TouchContactLevel>,
+        latched: Set<TouchContactLevel> = emptySet()
     ) {
+        // A latched stage stays eligible below its threshold until lift or click lock ends.
         val eligible = stages.filter {
-            if (keepLowerHolds) it.level.rank <= next.rank else it.level == next
+            (if (keepLowerHolds) it.level.rank <= next.rank else it.level == next) || it.level in latched
         }
         val eligibleLevels = eligible.mapTo(mutableSetOf()) { it.level }
         // Acquire replacements before releasing departed stages. Shared outputs stay owned and
@@ -60,22 +62,25 @@ internal class TouchAimStagePayloadController(
         }
     }
 
-    fun finish(cancelled: Boolean) {
+    /** [keepLevels] (stages latched until click lock off) stay held across a natural lift. */
+    fun finish(cancelled: Boolean, keepLevels: Set<TouchContactLevel> = emptySet()) {
         if (cancelled) {
             // A retired source can still own an HRD or release-shot timer after its stage left.
             executor.releaseAllLeases()
             retiredHolds.clear()
+            stageLeases.clear()
         } else {
-            val leases = (stageLeases.values.map { it.lease } + finiteLeases.values)
+            val departing = stageLeases.filterKeys { it !in keepLevels }
+            val leases = (departing.values.map { it.lease } + finiteLeases.values)
                 .distinctBy { it.id }.toTypedArray()
             executor.releaseNormallyTogether(*leases)
-            stageLeases.forEach { (level, active) ->
+            departing.forEach { (level, active) ->
                 if (active.config.action == TouchStageAction.HOLD) {
                     retiredHolds[level] = TouchAimReleasedPayload(active.config.payload, active.lease)
                 }
             }
+            stageLeases.keys.retainAll(keepLevels)
         }
-        stageLeases.clear()
         finiteLeases.clear()
     }
 

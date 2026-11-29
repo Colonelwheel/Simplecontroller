@@ -1,6 +1,11 @@
 package com.example.simplecontroller.io
 
 import com.example.simplecontroller.model.PayloadModifiers
+import com.example.simplecontroller.model.TouchAimClickLockSettings
+import com.example.simplecontroller.model.TouchAimGrowthSettings
+import com.example.simplecontroller.model.TouchAimStageOptions
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -86,6 +91,34 @@ internal fun JsonElement.hasStageTouchAimConfiguration(): Boolean = when (this) 
     else -> false
 }
 
+private val contactOptionJson = Json { ignoreUnknownKeys = true }
+private val contactSmoothingFields = setOf("touchScoreEaseOffSmoothing", "easeOffSmoothing")
+private val contactGrowthFields = setOf("touchGrowth", "growth")
+private val contactStageFields = setOf(
+    "touchLowOptions", "touchMediumOptions", "touchHighOptions", "lowOptions", "mediumOptions", "highOptions"
+)
+private val contactClickLockFields = setOf("touchAimClickLock", "clickLock")
+
+private fun <T> JsonElement.differsFrom(serializer: KSerializer<T>, default: T): Boolean =
+    this != JsonNull && runCatching { contactOptionJson.decodeFromJsonElement(serializer, this) != default }
+        .getOrDefault(true)
+
+/** Raw check for the format 19 TouchAim contact options, including inactive settings. */
+internal fun JsonElement.hasTouchAimContactOptionConfiguration(): Boolean = when (this) {
+    is JsonArray -> any { it.hasTouchAimContactOptionConfiguration() }
+    is JsonObject -> any { (key, value) ->
+        (key in contactSmoothingFields && value != JsonNull) ||
+            (key in contactGrowthFields &&
+                value.differsFrom(TouchAimGrowthSettings.serializer(), TouchAimGrowthSettings())) ||
+            (key in contactStageFields &&
+                value.differsFrom(TouchAimStageOptions.serializer(), TouchAimStageOptions())) ||
+            (key in contactClickLockFields &&
+                value.differsFrom(TouchAimClickLockSettings.serializer(), TouchAimClickLockSettings())) ||
+            value.hasTouchAimContactOptionConfiguration()
+    }
+    else -> false
+}
+
 internal fun requirePayloadFeatureSchema(
     value: JsonObject,
     label: String,
@@ -95,10 +128,19 @@ internal fun requirePayloadFeatureSchema(
     stageTuning: Boolean = false,
     repeatVersion: Int? = null,
     delayVersion: Int? = null,
-    releaseVersion: Int? = null
+    releaseVersion: Int? = null,
+    contactOptionsVersion: Int? = null,
+    unsupportedVersions: Set<Int> = emptySet()
 ) {
     val version = (value["schemaVersion"] as? JsonPrimitive)?.intOrNull ?: legacyVersion
     require(version in 1..maxVersion) { "$label version $version is newer than supported version $maxVersion or invalid." }
+    require(version !in unsupportedVersions) {
+        "$label version $version comes from a different test build and isn't supported here."
+    }
+    require(contactOptionsVersion == null || version >= contactOptionsVersion ||
+        !value.hasTouchAimContactOptionConfiguration()) {
+        "The saved TouchAim click lock, latch, growth or smoothing options require $label version $contactOptionsVersion."
+    }
     require(releaseVersion == null || version >= releaseVersion || !value.hasReleasePayloadConfiguration()) {
         "The saved release payload modifier requires $label version $releaseVersion."
     }

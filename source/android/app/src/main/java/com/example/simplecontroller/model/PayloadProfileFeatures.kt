@@ -6,7 +6,8 @@ fun Control.actionPayloads(): List<String> = listOf(
     touchLowPayload, touchMediumPayload, touchHighPayload, touchAimAimPayload, touchAimShootPayload,
     upCommand, downCommand, leftCommand, rightCommand,
     upBoostCommand, downBoostCommand, leftBoostCommand, rightBoostCommand,
-    upSuperBoostCommand, downSuperBoostCommand, leftSuperBoostCommand, rightSuperBoostCommand
+    upSuperBoostCommand, downSuperBoostCommand, leftSuperBoostCommand, rightSuperBoostCommand,
+    touchAimClickLock.payload
 ) + extendedBoost.outerCommands.values() +
     listOf(buttonDirectional.up, buttonDirectional.left, buttonDirectional.right, buttonDirectional.down)
         .flatMap { listOf(it.firstPayload, it.secondPayload) }

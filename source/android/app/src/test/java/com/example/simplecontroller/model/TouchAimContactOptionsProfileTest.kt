@@ -1,0 +1,131 @@
+package com.example.simplecontroller.model
+
+import com.example.simplecontroller.io.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class TouchAimContactOptionsProfileTest {
+    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+
+    private val optionControls = listOf(
+        touchAim().copy(touchScoreEaseOffSmoothing = 0.1f),
+        touchAim().copy(touchGrowth = TouchAimGrowthSettings(enabled = true)),
+        touchAim().copy(touchGrowth = TouchAimGrowthSettings(settleMs = 90L)),
+        touchAim().copy(touchLowOptions = TouchAimStageOptions(latchUntilLift = true)),
+        touchAim().copy(touchMediumOptions = TouchAimStageOptions(latchUntilClickLockOff = true)),
+        touchAim().copy(touchHighOptions = TouchAimStageOptions(quickRiseAmount = 1f)),
+        touchAim().copy(touchAimClickLock = TouchAimClickLockSettings(enabled = true)),
+        // Inactive settings still count, so a portable profile never silently loses them.
+        touchAim().copy(touchAimClickLock = TouchAimClickLockSettings(payload = "LT:1.0")),
+        touchAim().copy(touchAimMode = TouchAimMode.MANUAL_TWO_STATE,
+            touchMediumOptions = TouchAimStageOptions(latchUntilLift = true))
+    )
+
+    @Test fun defaults_keepEarlierFormats_andAnyOptionSelectsFormatNineteen() {
+        assertEquals(5, profile(touchAim()).requiredFormatVersion())
+        assertEquals(14, profile(touchAim().copy(touchMediumPayload = "LT:1.0(HRD150)")).requiredFormatVersion())
+        optionControls.forEach { assertEquals(19, profile(it).requiredFormatVersion()) }
+        // The click lock command counts as an action payload for modifier versions too.
+        assertEquals(19, profile(touchAim().copy(
+            touchAimClickLock = TouchAimClickLockSettings(payload = "RT:1.0(U100)"))).requiredFormatVersion())
+    }
+
+    @Test fun options_roundTripThroughSaveTransferBackupAndDuplicate() {
+        val control = touchAim().copy(
+            touchScoreEaseOffSmoothing = 0.08f,
+            touchGrowth = TouchAimGrowthSettings(true, 75L, 0.4f, 1.1f, 1.6f),
+            touchMediumOptions = TouchAimStageOptions(true, true, 1.2f, 140L),
+            touchHighOptions = TouchAimStageOptions(latchUntilLift = true),
+            touchHighEnterConfirmationMs = 1000L,
+            touchAimClickLock = TouchAimClickLockSettings(true, "RT:1.0,X360A(HRD150)", false, 200L, 25f, 150L, 400L)
+        )
+        val source = profile(control)
+        val saved = decodeControllerProfile(encodeControllerProfile(source), "Lock").profile
+        assertEquals(19, saved.formatVersion)
+        assertEquals(source.pages, saved.pages)
+        assertEquals(source.pages, decodeControllerProfileTransfer(
+            encodeControllerProfileTransfer("Lock", source), "Fallback").result.profile.pages)
+        val duplicate = deepCopyControls(listOf(control), regenerateIds = true).single()
+        assertEquals(control.copy(id = duplicate.id), duplicate)
+        val backup = ControllerProfilesBackup(activeControllerProfileName = "Lock",
+            controllerProfiles = listOf(NamedControllerProfile("Lock", source)))
+        val restored = decodeControllerProfilesBackup(encodeControllerProfilesBackup(backup)).backup
+        assertEquals(source.pages, restored.controllerProfiles.single().profile.pages)
+    }
+
+    @Test fun olderFormatsWithOptions_areRejectedBeforeDecoding_butDefaultsStillLoad() {
+        optionControls.forEach { control ->
+            val raw = JsonObject(json.parseToJsonElement(encodeControllerProfile(profile(control))).jsonObject +
+                ("formatVersion" to JsonPrimitive(17)))
+            assertTrue(runCatching { decodeControllerProfile(raw.toString(), "Old") }
+                .exceptionOrNull()!!.message.orEmpty().contains("format 19"))
+        }
+        // A format-17 file that only carries the default option objects (encodeDefaults) still loads.
+        val defaults = JsonObject(json.parseToJsonElement(encodeControllerProfile(profile(touchAim()))).jsonObject +
+            ("formatVersion" to JsonPrimitive(17)))
+        assertEquals(profile(touchAim()).pages, decodeControllerProfile(defaults.toString(), "Old").profile.pages)
+        val legacyArray = """[{"type":"TOUCH_AIM","touchAimClickLock":{"enabled":true}}]"""
+        assertTrue(runCatching { decodeControllerProfile(legacyArray, "Array") }.isFailure)
+    }
+
+    @Test fun wizardFormatEighteen_isStillRejected() {
+        val raw = JsonObject(json.parseToJsonElement(encodeControllerProfile(profile(touchAim()))).jsonObject +
+            ("formatVersion" to JsonPrimitive(18)))
+        assertTrue(runCatching { decodeControllerProfile(raw.toString(), "Wizard") }
+            .exceptionOrNull()!!.message.orEmpty().contains("Wizard"))
+        val future = """{"formatVersion":20,"pages":[]}"""
+        assertTrue(runCatching { decodeControllerProfile(future, "Future") }.isFailure)
+    }
+
+    @Test fun invalidOptionValues_blockSaving() {
+        listOf(
+            touchAim().copy(touchScoreEaseOffSmoothing = 0f),
+            touchAim().copy(touchGrowth = TouchAimGrowthSettings(lowGrowth = 1f, mediumGrowth = 0.5f)),
+            touchAim().copy(touchMediumOptions = TouchAimStageOptions(quickRiseWindowMs = 0L)),
+            touchAim().copy(touchAimClickLock = TouchAimClickLockSettings(tapMaxMs = 5L)),
+            touchAim().copy(touchAimClickLock = TouchAimClickLockSettings(payload = "RT:1.0(Dbad)"))
+        ).forEach { control ->
+            assertTrue(runCatching { encodeControllerProfile(profile(control)) }.isFailure)
+        }
+    }
+
+    @Test fun manualProfiles_useSchemaSeven_rejectSchemaSix_andApplyTheOptions() {
+        val control = touchAim().copy(
+            touchGrowth = TouchAimGrowthSettings(enabled = true),
+            touchMediumOptions = TouchAimStageOptions(latchUntilLift = true, quickRiseAmount = 1f),
+            touchAimClickLock = TouchAimClickLockSettings(enabled = true, payload = "RT:1.0")
+        )
+        val manual = control.captureManualTouchAimProfile(ID, "Lock", 1)!!
+        assertEquals(7, manual.schemaVersion)
+        assertEquals(1, touchAim().captureManualTouchAimProfile(ID, "Plain", 1)!!.schemaVersion)
+        assertEquals(5, touchAim().copy(touchMediumPayload = "LT:1.0(U100)")
+            .captureManualTouchAimProfile(ID, "Release", 1)!!.schemaVersion)
+        assertNotNull(manual.copy(schemaVersion = 6).validationError())
+        assertNotNull(manual.copy(schemaVersion = 5).validationError())
+        val target = touchAim()
+        assertTrue(manual.applyTo(target))
+        assertEquals(control.touchGrowth, target.touchGrowth)
+        assertEquals(control.touchMediumOptions, target.touchMediumOptions)
+        assertEquals(control.touchAimClickLock, target.touchAimClickLock)
+
+        val stored = json.encodeToString(TouchAimManualProfile.serializer(), manual)
+        for (version in listOf(5, 6)) {
+            val raw = JsonObject(json.parseToJsonElement(stored).jsonObject + ("schemaVersion" to JsonPrimitive(version)))
+            assertTrue(runCatching {
+                requirePayloadFeatureSchema(raw, "manual TouchAim profile", TouchAimManualProfile.CURRENT_SCHEMA_VERSION,
+                    TouchAimManualProfile.PAYLOAD_MODIFIERS_SCHEMA_VERSION, stageTuning = true,
+                    contactOptionsVersion = TouchAimManualProfile.CONTACT_OPTIONS_SCHEMA_VERSION,
+                    unsupportedVersions = setOf(TouchAimManualProfile.RESERVED_WIZARD_SCHEMA_VERSION))
+            }.isFailure)
+        }
+    }
+
+    private fun profile(control: Control? = null) = ControllerProfile(homePageId = "base",
+        pages = listOf(ControllerPage("base", "Base", listOfNotNull(control))))
+    private fun touchAim() = Control("control", ControlType.TOUCH_AIM, 0f, 0f, 200f, 200f, "TOUCH_AIM")
+    private companion object { const val ID = "00000000-0000-0000-0000-000000000001" }
+}

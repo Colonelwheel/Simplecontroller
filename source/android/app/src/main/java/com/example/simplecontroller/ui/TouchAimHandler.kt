@@ -5,6 +5,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import com.example.simplecontroller.model.ButtonAimMouseProfile
+import com.example.simplecontroller.model.ButtonAimPayloadPolicy
 import com.example.simplecontroller.model.ButtonAimStickProfile
 import com.example.simplecontroller.model.Control
 import com.example.simplecontroller.model.PayloadModifiers
@@ -31,9 +32,12 @@ class TouchAimHandler(
     private val onPayloadError: (String) -> Unit = {},
     private val scopeProvider: () -> PhoneOutputScope? = { null },
     private val stateScopeProvider: () -> PhoneOutputScope? = scopeProvider,
-    private val onMouseAimEngaged: () -> Unit = {}
+    private val onMouseAimEngaged: () -> Unit = {},
+    /** Called only for gesture lock/unlock (not hard releases), e.g. for vibration feedback. */
+    private val onClickLockChanged: (Boolean) -> Unit = {}
 ) {
     private data class OutputCommand(val raw: String, val key: String)
+    private data class TouchLift(val timeMs: Long, val x: Float, val y: Float)
 
     private val handler = Handler(Looper.getMainLooper())
     private val heldCommands = linkedMapOf<String, OutputCommand>()
@@ -68,28 +72,43 @@ class TouchAimHandler(
     private val finitePayloadStages = mutableMapOf<Long, TwoStateTouchAimState>()
     private val retiredTwoStateHolds = mutableMapOf<ButtonAimPayloadOwner, TouchAimReleasedPayload>()
 
+    // Opt-in manual three-stage contact options (controller format 19). Unused by older setups.
+    private val contactTracker = TouchAimContactTracker(::contactConfig)
+    private val latchTracker = TouchAimStageLatchTracker(::stageConfirmationMs)
+    private val clickLock = TouchAimClickLockDetector { model.touchAimClickLock }
+    private var clickLockLease: ButtonAimPayloadLease? = null
+    private var appliedLatched: Set<TouchContactLevel> = emptySet()
+
+    val isClickLocked: Boolean
+        get() = clickLock.isLocked
+
     fun hasRuntimeState(): Boolean = activePointerId != MotionEvent.INVALID_POINTER_ID ||
         heldCommands.isNotEmpty() || pendingPresses.isNotEmpty() || aimPayloadLease != null ||
-        shootPayloadLease != null || aimOutput.isActive() || payloadExecutor.activeLeaseCount() > 0
+        shootPayloadLease != null || aimOutput.isActive() || payloadExecutor.activeLeaseCount() > 0 ||
+        clickLock.isLocked
 
     fun onTouch(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> startGesture(event)
             MotionEvent.ACTION_MOVE -> {
+                trackClickLockMovement(event)
                 updateContact(event)
                 updateAim(event)
             }
             MotionEvent.ACTION_POINTER_UP -> {
-                if (event.getPointerId(event.actionIndex) == activePointerId) finishGesture()
+                if (event.getPointerId(event.actionIndex) == activePointerId) finishGesture(lift = liftOf(event))
             }
-            MotionEvent.ACTION_UP -> finishGesture()
+            MotionEvent.ACTION_UP -> finishGesture(lift = liftOf(event))
             MotionEvent.ACTION_CANCEL -> releaseAll()
         }
     }
 
     fun releaseAll() = finishGesture(cancelled = true)
 
-    private fun finishGesture(cancelled: Boolean = false) {
+    private fun liftOf(event: MotionEvent): TouchLift =
+        TouchLift(event.eventTime, event.getX(event.actionIndex), event.getY(event.actionIndex))
+
+    private fun finishGesture(cancelled: Boolean = false, lift: TouchLift? = null) {
         touchSessionGeneration++
         confirmationRunnable?.let(handler::removeCallbacks)
         confirmationRunnable = null
@@ -106,12 +125,22 @@ class TouchAimHandler(
             rememberReleasedHold(ButtonAimPayloadOwner.BASE, model.touchAimAimPayload, aimPayloadLease)
             rememberReleasedHold(ButtonAimPayloadOwner.ALTERNATE, model.touchAimShootPayload, shootPayloadLease)
         }
-        stagePayloads.finish(cancelled)
+        // A gesture already hard-released (e.g. a payload error) has no touch left to classify.
+        val keepLatched = if (cancelled || activePointerId == MotionEvent.INVALID_POINTER_ID) emptySet()
+            else finishClickLockTouch(lift)
+        stagePayloads.finish(cancelled, keepLatched)
         twoStateMachine = null
         if (cancelled) {
             payloadExecutor.releaseAllLeases()
             retiredTwoStateHolds.clear()
+            // Hard release always ends click lock; executor leases were cancelled just above.
+            clickLock.reset()
+            clickLockLease = null
+            latchTracker.clear()
+        } else {
+            latchTracker.retainOnly(keepLatched)
         }
+        appliedLatched = emptySet()
         aimPayloadLease = null
         shootPayloadLease = null
         finitePayloadLeases.clear()
@@ -159,7 +188,7 @@ class TouchAimHandler(
         val payloadError = if (isTwoStateMode()) {
             payloadExecutor.statePayloadValidationError(model.touchAimAimPayload)
                 ?: payloadExecutor.statePayloadValidationError(model.touchAimShootPayload)
-        } else touchAimStagePayloadValidationError(stageConfigs())
+        } else touchAimStagePayloadValidationError(stageConfigs()) ?: contactPayloadValidationError()
         if (detectorError != null || payloadError != null) {
             onPayloadError(detectorError ?: payloadError!!)
             releaseAll()
@@ -187,6 +216,21 @@ class TouchAimHandler(
                 event.eventTime,
                 forceSend = true
             )
+        }
+        if (usesContactRuntime()) {
+            contactTracker.start(event.eventTime)
+            if (clickLockEnabled()) {
+                val lockEvent = clickLock.onDown(
+                    event.eventTime, event.getX(event.actionIndex), event.getY(event.actionIndex)
+                )
+                if (lockEvent == TouchAimClickLockEvent.LOCKED) {
+                    engageClickLock()
+                } else if (clickLock.isLocked && !model.touchAimClickLock.holdBetweenTouches) {
+                    // "Only while touching": each touch during the lock holds the command again.
+                    activateClickLockPayload()
+                }
+                if (activePointerId == MotionEvent.INVALID_POINTER_ID) return
+            }
         }
         if (isTwoStateMode()) {
             if (!aimStart.started) {
@@ -279,6 +323,10 @@ class TouchAimHandler(
             useMinor = model.touchUseMinor,
             sizeScale = model.touchSizeScale
         )
+        if (usesContactRuntime()) {
+            updateContactScore(rawScore, timeMs)
+            return
+        }
         val alpha = model.touchScoreSmoothing.coerceIn(0.05f, 1f)
         currentScore = if (hasScore) {
             currentScore + alpha * (rawScore - currentScore)
@@ -517,10 +565,10 @@ class TouchAimHandler(
         )
     }
 
-    private fun transitionTo(nextLevel: TouchContactLevel) {
+    private fun transitionTo(nextLevel: TouchContactLevel, latched: Set<TouchContactLevel> = emptySet()) {
         val previousLevel = currentLevel
-        if (stageConfigs().any { PayloadModifiers.hasModifiers(it.payload) }) {
-            transitionLeasedStages(previousLevel, nextLevel)
+        if (stageConfigs().any { PayloadModifiers.hasModifiers(it.payload) } || usesLeasedContactStages()) {
+            transitionLeasedStages(previousLevel, nextLevel, latched)
             currentLevel = nextLevel
             updateStageSensitivity(previousLevel, nextLevel)
             return
@@ -578,10 +626,173 @@ class TouchAimHandler(
 
     /** Only controls opting into modifiers take this lease-backed path. Legacy controls above
      * retain their command spelling, PRESS crossings, and hold reconciliation unchanged. */
-    private fun transitionLeasedStages(previous: TouchContactLevel, next: TouchContactLevel) {
+    private fun transitionLeasedStages(
+        previous: TouchContactLevel,
+        next: TouchContactLevel,
+        latched: Set<TouchContactLevel>
+    ) {
         stagePayloads.transition(
-            stageConfigs(), next, model.touchKeepLowerHolds, enteredPressLevels(previous, next)
+            stageConfigs(), next, model.touchKeepLowerHolds, enteredPressLevels(previous, next), latched
         )
+    }
+
+    /* ---------- Opt-in contact options: smoothing, growth, quick rise, latch, click lock ---------- */
+
+    private fun stageOptions(level: TouchContactLevel) = contactConfig().options(level)
+
+    private fun clickLockEnabled(): Boolean = !isTwoStateMode() && model.touchAimClickLock.enabled
+
+    private fun anyLatchOption(): Boolean =
+        listOf(model.touchLowOptions, model.touchMediumOptions, model.touchHighOptions)
+            .any { it.latchUntilLift || it.latchUntilClickLockOff }
+
+    /** Only controls that turn on a new option take the contact path; others are unchanged. */
+    private fun usesContactRuntime(): Boolean = !isTwoStateMode() && (
+        model.touchScoreEaseOffSmoothing != null || model.touchGrowth.enabled || model.touchAimClickLock.enabled ||
+            anyLatchOption() ||
+            listOf(model.touchLowOptions, model.touchMediumOptions, model.touchHighOptions).any { it.requiresQuickRise }
+        )
+
+    /** Latches and click lock share outputs, so they use the leased stage path. */
+    private fun usesLeasedContactStages(): Boolean =
+        !isTwoStateMode() && (model.touchAimClickLock.enabled || anyLatchOption())
+
+    private fun contactConfig() = TouchAimContactConfig(
+        riseSmoothing = model.touchScoreSmoothing,
+        easeOffSmoothing = model.touchScoreEaseOffSmoothing,
+        lowThreshold = model.touchLowThreshold,
+        mediumThreshold = model.touchMediumThreshold,
+        highThreshold = model.touchHighThreshold,
+        hysteresis = model.touchHysteresis,
+        growth = model.touchGrowth,
+        lowOptions = model.touchLowOptions,
+        mediumOptions = model.touchMediumOptions,
+        highOptions = model.touchHighOptions
+    )
+
+    private fun contactPayloadValidationError(): String? {
+        if (!usesLeasedContactStages()) return null
+        stageConfigs().firstNotNullOfOrNull { ButtonAimPayloadPolicy.stateValidationError(it.payload) }
+            ?.let { return it }
+        val lockPayload = model.touchAimClickLock.payload
+        return if (clickLockEnabled() && lockPayload.isNotBlank()) {
+            ButtonAimPayloadPolicy.stateValidationError(lockPayload)
+        } else null
+    }
+
+    /** Stages that may latch now: until lift, or until click lock off while locked. */
+    private fun latchableLevels(): Set<TouchContactLevel> =
+        listOf(TouchContactLevel.LOW, TouchContactLevel.MEDIUM, TouchContactLevel.HIGH).filterTo(mutableSetOf()) {
+            val options = stageOptions(it) ?: return@filterTo false
+            options.latchUntilLift || (options.latchUntilClickLockOff && clickLock.isLocked)
+        }
+
+    private fun updateContactScore(rawScore: Float, timeMs: Long) {
+        val target = contactTracker.onSample(rawScore, timeMs, currentLevel)
+        currentScore = contactTracker.score
+        hasScore = true
+        stageConfirmation.onTarget(target, timeMs)
+        latchTracker.onTarget(target, timeMs, latchableLevels(), contactTracker::isAllowed)
+        applyContactLevel()
+        scheduleContactTimers()
+        onStateChanged()
+    }
+
+    /** The active level is the confirmed stage, raised to the highest latched stage. */
+    private fun applyContactLevel() {
+        val confirmed = stageConfirmation.confirmedLevel
+        val latchedTop = latchTracker.highestLatched()
+        val effective = if (latchedTop != null && latchedTop.rank > confirmed.rank) latchedTop else confirmed
+        val latched = latchTracker.latched.toSet()
+        if (effective != currentLevel || latched != appliedLatched) {
+            appliedLatched = latched
+            transitionTo(effective, latched)
+        }
+    }
+
+    private fun scheduleContactTimers() {
+        confirmationRunnable?.let(handler::removeCallbacks)
+        confirmationRunnable = null
+        val deadline = listOfNotNull(
+            stageConfirmation.nextDeadlineMs(),
+            latchTracker.nextDeadlineMs(),
+            if (clickLockEnabled()) clickLock.lockDeadlineMs() else null
+        ).minOrNull() ?: return
+        val generation = touchSessionGeneration
+        val runnable = Runnable {
+            confirmationRunnable = null
+            if (generation != touchSessionGeneration ||
+                activePointerId == MotionEvent.INVALID_POINTER_ID || !usesContactRuntime()
+            ) return@Runnable
+            val now = SystemClock.uptimeMillis()
+            stageConfirmation.onTime(now)
+            latchTracker.onTime(now)
+            if (clickLockEnabled() && clickLock.onTime(now) == TouchAimClickLockEvent.LOCKED) {
+                engageClickLock()
+                if (generation != touchSessionGeneration) return@Runnable
+            }
+            applyContactLevel()
+            onStateChanged()
+            scheduleContactTimers()
+        }
+        confirmationRunnable = runnable
+        handler.postDelayed(runnable, (deadline - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+    }
+
+    private fun trackClickLockMovement(event: MotionEvent) {
+        if (!clickLockEnabled()) return
+        val pointerIndex = event.findPointerIndex(activePointerId)
+        if (pointerIndex < 0) return
+        for (historyIndex in 0 until event.historySize) {
+            clickLock.onMove(
+                event.getHistoricalX(pointerIndex, historyIndex),
+                event.getHistoricalY(pointerIndex, historyIndex)
+            )
+        }
+        clickLock.onMove(event.getX(pointerIndex), event.getY(pointerIndex))
+    }
+
+    private fun engageClickLock() {
+        activateClickLockPayload()
+        if (!clickLock.isLocked) return
+        onClickLockChanged(true)
+        onStateChanged()
+    }
+
+    private fun activateClickLockPayload() {
+        if (clickLockLease != null) return
+        val payload = model.touchAimClickLock.payload
+        if (payload.isBlank()) return
+        // ALTERNATE ownership keeps a shared output (e.g. RT in a stage) held while either wants it.
+        clickLockLease = activatePayload(ButtonAimPayloadOwner.ALTERNATE, payload)
+        if (clickLockLease == null && clickLock.isLocked) {
+            clickLock.reset()
+            onStateChanged()
+        }
+    }
+
+    /**
+     * Natural lift: a clean tap unlocks; "only while touching" releases until the next touch.
+     * Returns the latched stages that stay held because click lock is still on.
+     */
+    private fun finishClickLockTouch(lift: TouchLift?): Set<TouchContactLevel> {
+        if (!clickLockEnabled()) return emptySet()
+        val event = if (lift != null) clickLock.onUp(lift.timeMs, lift.x, lift.y) else {
+            clickLock.onCancel()
+            null
+        }
+        if (event == TouchAimClickLockEvent.UNLOCKED) {
+            payloadExecutor.releaseNormally(clickLockLease)
+            clickLockLease = null
+            onClickLockChanged(false)
+            return emptySet()
+        }
+        if (!clickLock.isLocked) return emptySet()
+        if (!model.touchAimClickLock.holdBetweenTouches) {
+            payloadExecutor.releaseNormally(clickLockLease)
+            clickLockLease = null
+        }
+        return latchTracker.latched.filterTo(mutableSetOf()) { stageOptions(it)?.latchUntilClickLockOff == true }
     }
 
     private fun stageConfigs(): List<TouchAimPayloadStage> {
