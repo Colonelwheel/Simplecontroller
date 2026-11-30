@@ -24,7 +24,7 @@ Dev's November 24 desktop-isolation source remains available for investigation, 
 
 ## Profile compatibility
 
-Both current main and dev Android source accept controller-profile formats through **17**. Writers require 17 for stored U or `macroModeEnabled=true`, including inactive settings. Older supported profiles remain readable, and profiles without these features retain their earlier conditional versions.
+Main Android source accepts controller-profile formats through **17**. Current dev source also accepts conditional format **19** and manual TouchAim schema **7** for its contact options; format **18** and schema **6** are reserved for the separate Wizard Area-sensor build and rejected by dev. The existing published dev APK predates these TouchAim source changes and supports through 17. Both sources require 17 for stored U or `macroModeEnabled=true`, including inactive settings. Older supported profiles remain readable, and profiles without these features retain their earlier conditional versions.
 
 An older format-16 APK from before the main promotion cannot import profiles or backups requiring format 17. U can also require newer reusable schemas: manual TouchAim and calibration 5, Button Aim 9, Directional/Stick+ 6, floating boost 7, and complete ring presets 8. Unsupported data must be rejected before decoding rather than silently dropping settings. Single-profile transfer remains version 1; conditional backup envelopes remain 1–3. Keep verified external backups and the previous compatible APK before moving between app versions. Do not uninstall or clear private app data to resolve a signing issue.
 
