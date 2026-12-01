@@ -284,6 +284,7 @@ State-machine block anchors: `startAim`/`leaveAim`/`returnToAim` manage independ
 | File under K/ui | Responsibility / anchors |
 | --- | --- |
 | `PropertySheetBuilder.kt` | Programmatic Control editor. `showPropertySheet`, `buildUIComponents` construct shared fields; Button Aim/TouchAim/directional/boost/page-action builders manage per-mode visibility and libraries. `saveProperties` and typed save helpers parse/clamp/assign with feature-specific validation and fallbacks; this is not an atomic whole-form validation transaction. A hidden/inactive setting may still need persistence/compatibility checks. |
+| `TouchAimEditorSections.kt` | Presentation-only inline section expansion, read-only summaries and contextual field visibility for TouchAim. Expand all reveals stored inactive fields for the current mode; widgets remain alive and expansion never saves or resets values. The registry is recreated for each property dialog. |
 | `ControlTuningInputs.kt` | Pure finite 0–5 sensitivity parsing, optional blank→inherit, confirmation blank→0/whole milliseconds ≤600000: `parseSensitivityInput`, `parseOptionalSensitivityInput`, `parseStageConfirmationInput`. |
 | `AppUiStyle.kt` | Shared button/surface/ripple/dp styling. |
 | `PropertySheetStyle.kt` | Shared recursive editor typography/colors/fields/buttons/dialog styling; `styleContent`, `button`, `dialog`. |
@@ -533,7 +534,7 @@ Base **T**: [`source/android/app/src/test/java/com/example/simplecontroller/`](s
 | Wire helpers/scopes/safety | `net/PhoneOutputCoordinatorTest.kt`, `net/UdpHeartbeatTest.kt`, `net/MouseDeltaCommandTest.kt`, `OutputSafetyEpochTest.kt`, `CameraFollowCommandsTest.kt` |
 | Template only | `ExampleUnitTest.kt` is not controller regression coverage. |
 
-Golden [`debug-profile-transfer-v1.json`](source/android/app/src/test/resources/golden/debug-profile-transfer-v1.json) must remain readable by both variants. Instrumentation under `app/src/androidTest` consists of template `ExampleInstrumentedTest.kt` and `ui/ButtonDirectionalGestureInstrumentedTest.kt` (MotionEvent-to-handler/recording transport, not actual game output). **Follow the [device/emulator boundary in AGENTS.md](AGENTS.md#build-and-verification-boundaries).** JVM tests do not prove physical touch behavior or Android event integration.
+Golden [`debug-profile-transfer-v1.json`](source/android/app/src/test/resources/golden/debug-profile-transfer-v1.json) must remain readable by both variants. Instrumentation under `app/src/androidTest` includes template `ExampleInstrumentedTest.kt`, `ui/ButtonDirectionalGestureInstrumentedTest.kt` (MotionEvent-to-handler/recording transport, not actual game output), and `ui/TouchAimEditorInstrumentedTest.kt`. The editor tests substitute an androidTest-only host through the existing AndroidX factory rule before MainActivity is constructed, use detached synthetic controls, and check Save/Cancel, field retention, independent latch combinations and editing one stage. Optional `capturePrefix` labels emulator screenshots and saved-control JSON for a baseline/candidate comparison; the test host never loads or autosaves user layouts. **Follow the [device/emulator boundary in AGENTS.md](AGENTS.md#build-and-verification-boundaries).** JVM/editor tests do not prove physical contact behavior or game acceptance.
 
 ### Receiver and optional-app checks
 

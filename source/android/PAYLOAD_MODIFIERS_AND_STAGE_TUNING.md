@@ -158,6 +158,22 @@ This emits one 300 ms trigger pulse on release. `P0.3` is the duration of one
 pulse, not a repetition count or a total repeated-fire window. `(P0.3)` is not a
 supported modifier. Existing latched/repeating pulse behavior remains separate.
 
+## TouchAim editor organization
+
+The dev editor uses inline expandable sections for aiming details, stages,
+detection/sensors, click lock, saved setups, and appearance. Stage summaries
+describe the current field values; they never apply or normalize settings.
+Low/Medium/High retain their separate commands, Press/Hold choice, sensitivity,
+confirmation, both latch flags, quick-rise requirement, and movement gate.
+A stage with no commands can still change aim sensitivity.
+
+**Expand all settings** reveals inactive fields for the selected mode as well,
+including both fixed and growth thresholds and dormant click-lock options.
+**Use compact view** restores contextual visibility. Section expansion changes
+only presentation: the same widgets, validation, Save/Cancel paths, defaults,
+and conditional formats remain in use. Library/calibration actions that save
+before opening continue to do so. No new saved editor state is introduced.
+
 ## Sensitivity and confirmation
 
 The main sensitivity slider is replaced by numeric text entry, accepting values
@@ -167,7 +183,7 @@ In Manual three-stage TouchAim, Aim-only, Low, Medium and High each have:
 
 - **Stage aim sensitivity (optional):** an independent value on the same scale.
   Blank inherits the main sensitivity, including future edits to that value.
-- **Enter Stage Confirmation (ms, optional):** the time the detected destination
+- **Keep this stage detected for (ms, optional confirmation):** the time the detected destination
   stage must remain steady before its payload transition and sensitivity apply.
   Blank or 0 preserves immediate entry; whole values up to 600000 are accepted.
 
@@ -198,8 +214,9 @@ with none of them keeps the earlier code path unchanged.
   the last third of the **Settle time** after touch-down. No level can start
   during the settle time. Low/Medium/High then turn on at the starting size plus
   their growth amounts; Hysteresis applies as before. Fixed and growth thresholds
-  are saved separately, and only the active set is shown in the editor.
-- **Ignore slow rises (per stage):** a stage can start only after the unsmoothed
+  are saved separately. Compact view shows the active set; Expand all settings
+  also shows the inactive set without converting or replacing either.
+- **Require a quick squeeze (per stage):** a stage can start only after the unsmoothed
   reading, while at or above that stage's threshold, rose at least the set amount
   within the set window. Dropping below threshold minus hysteresis requires a new
   quick rise. A blocked stage caps the target at the highest allowed lower stage.
@@ -209,7 +226,7 @@ with none of them keeps the earlier code path unchanged.
   The amount and growth are separate: from a resting finger the larger of the two
   decides, so an amount at or below the growth mainly sets how fast the end of the
   squeeze must be.
-- **Can't start while moving (per stage, blank = off):** the stage can't start
+- **Only start when movement stays within (per stage, blank = off):** the stage can't start
   while the finger is more than the set distance (px) from where it was at any
   moment in the last set time (default 100 ms). A stage already on stays on and
   can still drop; when the finger stops, the stage can start without a new touch
