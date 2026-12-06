@@ -205,7 +205,7 @@ class TouchAimHandler(
             eventTime = event.eventTime,
             newConfig = model.touchAimConfig().copy(
                 sensitivity = if (isTwoStateMode()) model.sensitivity
-                else model.touchAimStageSensitivity(TouchContactLevel.AIM_ONLY)
+                else aimSensitivity(TouchContactLevel.AIM_ONLY)
             ),
             allowRetainedTakeover = true
         )
@@ -234,6 +234,8 @@ class TouchAimHandler(
                 } else if (clickLock.isLocked && !model.touchAimClickLock.holdBetweenTouches) {
                     // "Only while touching": each touch during the lock holds the command again.
                     activateClickLockPayload()
+                    // A command that fails to hold ends the lock, so this touch aims normally.
+                    if (!clickLock.isLocked) applyClickLockSensitivity(wasLocked = true)
                 }
                 if (activePointerId == MotionEvent.INVALID_POINTER_ID) return
             }
@@ -622,8 +624,21 @@ class TouchAimHandler(
     }
 
     private fun updateStageSensitivity(previous: TouchContactLevel, next: TouchContactLevel) {
-        val sensitivity = model.touchAimStageSensitivity(next)
-        if (sensitivity != model.touchAimStageSensitivity(previous)) {
+        val sensitivity = aimSensitivity(next)
+        if (sensitivity != aimSensitivity(previous)) {
+            aimOutput.updateSensitivity(sensitivity)
+        }
+    }
+
+    /** Three-stage aim sensitivity, using the click lock's own value while the lock is on. */
+    private fun aimSensitivity(level: TouchContactLevel): Float =
+        model.touchAimActiveSensitivity(level, clickLocked = clickLockEnabled() && clickLock.isLocked)
+
+    /** Click lock turned on or off during a touch: switch to or from its sensitivity at once. */
+    private fun applyClickLockSensitivity(wasLocked: Boolean) {
+        if (activePointerId == MotionEvent.INVALID_POINTER_ID) return
+        val sensitivity = aimSensitivity(currentLevel)
+        if (sensitivity != model.touchAimActiveSensitivity(currentLevel, clickLocked = wasLocked)) {
             aimOutput.updateSensitivity(sensitivity)
         }
     }
@@ -807,6 +822,7 @@ class TouchAimHandler(
     private fun engageClickLock(timeMs: Long) {
         activateClickLockPayload()
         if (!clickLock.isLocked) return
+        applyClickLockSensitivity(wasLocked = false)
         if (tapGuardEnabled()) {
             // The press used to hold still for the lock doesn't count: stages measure again from here.
             contactTracker.restartGrowth(timeMs)
@@ -1003,6 +1019,11 @@ internal fun Control.touchAimStageSensitivity(level: TouchContactLevel): Float =
     TouchContactLevel.MEDIUM -> touchMediumSensitivity
     TouchContactLevel.HIGH -> touchHighSensitivity
 }?.takeIf { it.isFinite() && it >= 0f } ?: sensitivity
+
+/** While click lock is on and has its own sensitivity, every stage aims with it. */
+internal fun Control.touchAimActiveSensitivity(level: TouchContactLevel, clickLocked: Boolean): Float =
+    touchAimClickLock.lockedSensitivity?.takeIf { clickLocked && it.isFinite() && it >= 0f }
+        ?: touchAimStageSensitivity(level)
 
 internal fun Control.touchAimConfig(): AimOutputConfig = AimOutputConfig(
     output = touchAimOutput,

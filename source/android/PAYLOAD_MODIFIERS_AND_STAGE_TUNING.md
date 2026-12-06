@@ -272,6 +272,12 @@ with none of them keeps the earlier code path unchanged.
   Medium growth while click lock is on, including the locking touch after it locks
   and every retouch. High never sits below it, so reaching High (with Keep lower
   holds) can't bring Medium in earlier.
+- **Aim sensitivity while locked** (blank = normal, 0 to 5 like other
+  sensitivities, for example 0.017): while click lock is on, every stage
+  (Aim-only, Low, Medium, High) aims with this one value instead of the main and
+  per-stage sensitivities. It switches the moment the lock engages, during the
+  locking touch, without resetting the aim origin. After an unlock or hard release
+  the next touch aims normally.
 
 Latches and click lock use the reversible leased stage path, so every stage
 command must be releasable while either is enabled. The click lock command is

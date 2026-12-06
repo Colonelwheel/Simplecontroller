@@ -185,7 +185,8 @@ class PropertySheetBuilder(
         val clickLockGap: EditText,
         val clickLockHold: EditText,
         val clickLockHoldOffStages: CheckBox,
-        val clickLockMediumGrowth: EditText
+        val clickLockMediumGrowth: EditText,
+        val clickLockSensitivity: EditText
     )
 
     private data class ButtonAimComponents(
@@ -1673,6 +1674,10 @@ class PropertySheetBuilder(
             clickLockContainer, "Keep holding between touches (off = only while touching)",
             lockSettings.holdBetweenTouches
         )
+        val clickLockSensitivity = addSensitivityField(
+            clickLockContainer, "Aim sensitivity while locked (every stage; blank = normal)",
+            lockSettings.lockedSensitivity
+        )
         val lockGesture = sections.section(clickLockContainer, "Adjust lock gesture")
         val clickLockTapMax = addLongField(lockGesture.body, "Tap max time (ms)", lockSettings.tapMaxMs)
         val clickLockTapMovement = addDecimalField(
@@ -1723,7 +1728,8 @@ class PropertySheetBuilder(
             clickLockGap = clickLockGap,
             clickLockHold = clickLockHold,
             clickLockHoldOffStages = clickLockHoldOffStages,
-            clickLockMediumGrowth = clickLockMediumGrowth
+            clickLockMediumGrowth = clickLockMediumGrowth,
+            clickLockSensitivity = clickLockSensitivity
         )
 
         fun sensitivitySummary(field: EditText) = field.text.toString().takeIf { it.isNotBlank() }
@@ -1769,6 +1775,7 @@ class PropertySheetBuilder(
         clickLockSection.describe = {
             "${if (clickLockEnabled.isChecked) "On" else "Off; settings stored"} · ${clickLockPayload.text.toString().ifBlank { "No commands" }} · " +
                 (if (clickLockHoldBetween.isChecked) "holds between touches" else "holds only while touching") +
+                (if (clickLockSensitivity.text.isNotBlank()) " · locked sensitivity ${clickLockSensitivity.text}" else "") +
                 if (clickLockMediumGrowth.text.isNotBlank())
                     " · locked Medium growth ${clickLockMediumGrowth.text}${if (!useGrowth.isChecked || !clickLockEnabled.isChecked) " (stored, inactive)" else ""}" else ""
         }
@@ -2722,7 +2729,11 @@ class PropertySheetBuilder(
             secondTapGapMs = fields.clickLockGap.longIn(previousLock.secondTapGapMs, 20L..TouchAimClickLockSettings.MAX_TIMING_MS),
             holdToLockMs = fields.clickLockHold.longIn(previousLock.holdToLockMs, 0L..TouchAimClickLockSettings.MAX_TIMING_MS),
             holdOffStagesDuringTaps = fields.clickLockHoldOffStages.isChecked,
-            lockedMediumGrowth = lockedMediumGrowth
+            lockedMediumGrowth = lockedMediumGrowth,
+            // Blank turns it off; an unreadable or out-of-range entry keeps the old value.
+            lockedSensitivity = parseOptionalSensitivityInput(
+                fields.clickLockSensitivity.text.toString(), previousLock.lockedSensitivity
+            )
         )
 
         // Latches and click lock share outputs through the reversible stage path, so every stage

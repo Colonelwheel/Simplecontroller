@@ -93,7 +93,9 @@ data class TouchAimClickLockSettings(
      */
     val holdOffStagesDuringTaps: Boolean = true,
     /** Growth mode only: Medium growth while click lock is on; null keeps the normal value. */
-    val lockedMediumGrowth: Float? = null
+    val lockedMediumGrowth: Float? = null,
+    /** While click lock is on, every stage aims with this sensitivity; null keeps the normal ones. */
+    val lockedSensitivity: Float? = null
 ) {
     /**
      * Structural checks only, like other stage payloads: modifier syntax is checked with every
@@ -110,6 +112,9 @@ data class TouchAimClickLockSettings(
         lockedMediumGrowth != null &&
             (!lockedMediumGrowth.isFinite() || lockedMediumGrowth !in 0f..MAX_LOCKED_GROWTH) ->
             "Medium growth while locked must be blank or 0 to ${MAX_LOCKED_GROWTH.toInt()}."
+        lockedSensitivity != null &&
+            (!lockedSensitivity.isFinite() || lockedSensitivity !in 0f..MAX_LOCKED_SENSITIVITY) ->
+            "Aim sensitivity while locked must be blank or 0 to ${MAX_LOCKED_SENSITIVITY.toInt()}."
         else -> null
     }
 
@@ -118,6 +123,8 @@ data class TouchAimClickLockSettings(
         const val MAX_MOVEMENT_PX = 500f
         const val MAX_PAYLOAD_LENGTH = 1000
         const val MAX_LOCKED_GROWTH = 100f
+        /** Same 0-5 range as every other sensitivity field. */
+        const val MAX_LOCKED_SENSITIVITY = 5f
     }
 }
 

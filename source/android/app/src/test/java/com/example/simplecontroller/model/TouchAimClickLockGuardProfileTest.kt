@@ -20,6 +20,22 @@ class TouchAimClickLockGuardProfileTest {
             TouchAimClickLockSettings(holdOffStagesDuringTaps = false))).requiredFormatVersion())
         assertEquals(19, profile(touchAim().copy(touchAimClickLock =
             TouchAimClickLockSettings(lockedMediumGrowth = 0.8f))).requiredFormatVersion())
+        assertNull(defaults.lockedSensitivity)
+        assertEquals(19, profile(touchAim().copy(touchAimClickLock =
+            TouchAimClickLockSettings(lockedSensitivity = 0.017f))).requiredFormatVersion())
+    }
+
+    @Test fun lockedSensitivity_keepsSmallValuesExactlyThroughSaveAndManualProfiles() {
+        val control = touchAim().copy(
+            touchAimClickLock = TouchAimClickLockSettings(enabled = true, lockedSensitivity = 0.017f)
+        )
+        val loaded = decodeControllerProfile(encodeControllerProfile(profile(control)), "Lock").profile
+        assertEquals(0.017f, loaded.pages.single().controls.single().touchAimClickLock.lockedSensitivity)
+        val manual = control.captureManualTouchAimProfile(ID, "Lock", 1)!!
+        assertEquals(7, manual.schemaVersion)
+        val target = touchAim()
+        assertTrue(manual.applyTo(target))
+        assertEquals(0.017f, target.touchAimClickLock.lockedSensitivity)
     }
 
     @Test fun newSettings_roundTripThroughSaveAndManualProfiles() {
@@ -41,13 +57,26 @@ class TouchAimClickLockGuardProfileTest {
     @Test fun formatNineteenFilesFromBeforeTheseSettings_loadWithTheGuardOn() {
         val control = touchAim().copy(touchAimClickLock = TouchAimClickLockSettings(enabled = true))
         val encoded = json.parseToJsonElement(encodeControllerProfile(profile(control)))
-        val older = encoded.without("holdOffStagesDuringTaps", "lockedMediumGrowth").toString()
+        val older = encoded.without("holdOffStagesDuringTaps", "lockedMediumGrowth", "lockedSensitivity").toString()
         assertFalse(older.contains("holdOffStagesDuringTaps"))
+        assertFalse(older.contains("lockedSensitivity"))
         val loaded = decodeControllerProfile(older, "Older").profile
         assertEquals(19, loaded.formatVersion)
         val lock = loaded.pages.single().controls.single().touchAimClickLock
         assertTrue(lock.holdOffStagesDuringTaps)
         assertNull(lock.lockedMediumGrowth)
+        assertNull(lock.lockedSensitivity)
+    }
+
+    @Test fun invalidLockedSensitivity_blocksSaving() {
+        listOf(-0.001f, Float.NaN, Float.POSITIVE_INFINITY, 5.01f).forEach { value ->
+            val control = touchAim().copy(touchAimClickLock = TouchAimClickLockSettings(lockedSensitivity = value))
+            assertTrue(runCatching { encodeControllerProfile(profile(control)) }.isFailure)
+        }
+        listOf(0f, 0.017f, 5f).forEach { value ->
+            val control = touchAim().copy(touchAimClickLock = TouchAimClickLockSettings(lockedSensitivity = value))
+            assertTrue(runCatching { encodeControllerProfile(profile(control)) }.isSuccess)
+        }
     }
 
     @Test fun invalidLockedGrowth_blocksSaving() {
