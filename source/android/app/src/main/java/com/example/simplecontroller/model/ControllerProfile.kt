@@ -20,7 +20,8 @@ const val RELEASE_PAYLOAD_CONTROLLER_PROFILE_FORMAT_VERSION = 17
 /** Format 18 is used by the separate Wizard test build for a different setting; never accept it here. */
 const val RESERVED_WIZARD_CONTROLLER_PROFILE_FORMAT_VERSION = 18
 const val TOUCH_AIM_CONTACT_OPTIONS_CONTROLLER_PROFILE_FORMAT_VERSION = 19
-const val MAX_SUPPORTED_CONTROLLER_PROFILE_FORMAT_VERSION = TOUCH_AIM_CONTACT_OPTIONS_CONTROLLER_PROFILE_FORMAT_VERSION
+const val BUTTON_PLUS_CONTROLLER_PROFILE_FORMAT_VERSION = 20
+const val MAX_SUPPORTED_CONTROLLER_PROFILE_FORMAT_VERSION = BUTTON_PLUS_CONTROLLER_PROFILE_FORMAT_VERSION
 
 @Serializable
 data class ControllerPage(
@@ -41,6 +42,8 @@ data class ControllerProfile(
 
 /** Keep legacy-only files readable by earlier apps; new mouse controls require an aware reader. */
 fun ControllerProfile.requiredFormatVersion(): Int = when {
+    pages.any { page -> page.controls.any(Control::hasButtonPlusConfiguration) } ->
+        BUTTON_PLUS_CONTROLLER_PROFILE_FORMAT_VERSION
     pages.any { page -> page.controls.any(Control::hasTouchAimContactOptions) } ->
         TOUCH_AIM_CONTACT_OPTIONS_CONTROLLER_PROFILE_FORMAT_VERSION
     pages.any { page -> page.controls.any { control ->

@@ -15,6 +15,11 @@ import com.example.simplecontroller.model.ButtonAimMouseProfile
 import com.example.simplecontroller.model.ButtonAimPayloadPolicy
 import com.example.simplecontroller.model.ButtonDirectionStages
 import com.example.simplecontroller.model.ButtonDirectionalSettings
+import com.example.simplecontroller.model.ButtonPlusMode
+import com.example.simplecontroller.model.ButtonPlusSection
+import com.example.simplecontroller.model.ButtonPlusSettings
+import com.example.simplecontroller.model.ButtonPlusStick
+import com.example.simplecontroller.model.buttonPlusError
 import com.example.simplecontroller.model.ButtonAimDpadMode
 import com.example.simplecontroller.model.ButtonAimDpadOrigin
 import com.example.simplecontroller.model.ButtonAimOutput
@@ -98,6 +103,7 @@ class PropertySheetBuilder(
         val touchAim: TouchAimComponents?,
         val buttonAim: ButtonAimComponents?,
         val buttonDirectional: ButtonDirectionalComponents?,
+        val buttonPlus: ButtonPlusComponents?,
         val pageAction: PageActionComponents?,
         val stickProfiles: StickDirectionalProfileComponents?
     )
@@ -484,7 +490,7 @@ class PropertySheetBuilder(
             model.type == ControlType.STICK || model.type == ControlType.CURVED_STICK ||
                 model.type == ControlType.RADIAL_CURVED_STICK || model.type == ControlType.TOUCH_AIM ||
                 (model.type == ControlType.BUTTON && (model.buttonAimEnabled ||
-                    model.buttonDirectional.enabled || Regex("(?i)(?:^|[,\\s])LS:").containsMatchIn(model.payload)))
+                    model.buttonDirectional.enabled || model.buttonPlus.enabled || Regex("(?i)(?:^|[,\\s])LS:").containsMatchIn(model.payload)))
         )
         
         // Text entry preserves fine sensitivity values without slider quantization.
@@ -568,21 +574,34 @@ class PropertySheetBuilder(
         } else {
             null
         }
+        var buttonPlusComponents: ButtonPlusComponents? = null
         val buttonDirectionalComponents = if (model.type == ControlType.BUTTON) {
             addButtonDirectionalUI(container) { checked ->
                 if (checked) {
                     macroMode.isChecked = false
+                    buttonPlusComponents?.enabled?.isChecked = false
                     excludeFromCameraFollow.visibility = View.VISIBLE
                     autoTapEnabled.isChecked = false
                     if (buttonAimComponents?.enabled?.isChecked != true) holdToggle.isChecked = false
                 }
             }
         } else null
+        if (model.type == ControlType.BUTTON) {
+            buttonPlusComponents = addButtonPlusUI(container) { checked ->
+                if (checked) {
+                    macroMode.isChecked = false
+                    autoTapEnabled.isChecked = false
+                    buttonDirectionalComponents?.enabled?.isChecked = false
+                    excludeFromCameraFollow.visibility = View.VISIBLE
+                }
+            }
+        }
 
         if (model.type == ControlType.BUTTON) {
             macroMode.setOnCheckedChangeListener { _, checked ->
                 macroHelp.visibility = if (checked) View.VISIBLE else View.GONE
                 if (checked) {
+                    buttonPlusComponents?.enabled?.isChecked = false
                     holdToggle.isChecked = false
                     autoTapEnabled.isChecked = false
                     buttonAimComponents?.enabled?.isChecked = false
@@ -592,6 +611,7 @@ class PropertySheetBuilder(
             autoTapEnabled.setOnCheckedChangeListener { _, checked ->
                 autoTapIntervalMs.visibility = if (checked) View.VISIBLE else View.GONE
                 if (checked) {
+                    buttonPlusComponents?.enabled?.isChecked = false
                     macroMode.isChecked = false
                     holdToggle.isChecked = false
                     buttonAimComponents?.enabled?.isChecked = false
@@ -629,12 +649,14 @@ class PropertySheetBuilder(
                 autoTapEnabled.isEnabled = !localAction
                 buttonAimComponents?.enabled?.isEnabled = !localAction
                 buttonDirectionalComponents?.enabled?.isEnabled = !localAction
+                buttonPlusComponents?.enabled?.isEnabled = !localAction
                 holdDurationField.visibility = if (localAction) View.GONE else View.VISIBLE
                 earlyButtonPayload?.visibility = if (localAction) View.GONE else View.VISIBLE
                 autoTapIntervalMs.visibility = if (!localAction && autoTapEnabled.isChecked) {
                     View.VISIBLE
                 } else View.GONE
                 if (localAction) {
+                    buttonPlusComponents?.enabled?.isChecked = false
                     macroMode.isChecked = false
                     holdToggle.isChecked = false
                     autoTapEnabled.isChecked = false
@@ -766,6 +788,7 @@ class PropertySheetBuilder(
             directionalContainer, payloadField, excludeFromCameraFollow, cameraFollowStrength,
             touchAimComponents, buttonAimComponents,
             buttonDirectionalComponents,
+            buttonPlusComponents,
             pageActionComponents,
             stickProfileComponents
         )
@@ -863,6 +886,73 @@ class PropertySheetBuilder(
             onEnabledChanged(checked)
         }
         return ButtonDirectionalComponents(enabled, directions)
+    }
+
+    private fun addButtonPlusUI(
+        container: LinearLayout,
+        onEnabledChanged: (Boolean) -> Unit
+    ): ButtonPlusComponents {
+        val saved = model.buttonPlus
+        fun group(parent: LinearLayout) = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            parent.addView(this)
+        }
+        fun percent(value: Float) =
+            if (value % 1f == 0f) value.toInt().toString() else value.toString()
+
+        addSectionTitle(container, "Button+")
+        val enabled = addCheckBox(container, "Add an input from where I first touch", saved.enabled)
+        val details = group(container).apply { visibility = if (saved.enabled) View.VISIBLE else View.GONE }
+        details.addView(TextView(context).apply {
+            text = "The spot you first touch picks the extra input, and it stays on until you lift. " +
+                "Sliding only aims. The payload, Hold and Aim while pressed work as usual."
+        })
+        val mode = addChoice(
+            details, "Button+ mode",
+            listOf("Stick (position you touch)", "4-way sections", "8-way sections"),
+            saved.mode.ordinal
+        )
+        val middle = addDecimalField(
+            details, "Middle area that adds nothing (% of button, 0 = off)", saved.middlePercent
+        ).apply { setText(percent(saved.middlePercent)) }
+
+        val stickGroup = group(details)
+        val stick = addChoice(stickGroup, "Stick to move", listOf("Left stick", "Right stick"), saved.stick.ordinal)
+        val stickMax = addDecimalField(
+            stickGroup, "Strongest tilt, at the button's edge (%)", saved.stickMaxPercent
+        ).apply { setText(percent(saved.stickMaxPercent)) }
+
+        val sectionGroups = ButtonPlusSection.entries.associateWith { group(details) }
+        val payloads = sectionGroups.mapValues { (section, sectionGroup) ->
+            addCommandField(sectionGroup, "${section.label} payload", saved.payload(section)).apply {
+                hint = "Example: LS:R60. Blank adds nothing"
+            }
+        }
+        val doubleTapRun = addCheckBox(
+            details,
+            "Double-tap the top to run: taps left stick click once, then holds left stick forward until the next touch",
+            saved.doubleTapRunLatch
+        )
+
+        fun showFieldsFor(selected: ButtonPlusMode) {
+            stickGroup.visibility = if (selected == ButtonPlusMode.STICK) View.VISIBLE else View.GONE
+            val shown = ButtonPlusSettings(mode = selected).payloadSections()
+            sectionGroups.forEach { (section, sectionGroup) ->
+                sectionGroup.visibility = if (section in shown) View.VISIBLE else View.GONE
+            }
+        }
+        // The spinner reports its saved choice only after layout, which would flash every field.
+        showFieldsFor(saved.mode)
+        mode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) =
+                showFieldsFor(ButtonPlusMode.entries[position])
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        enabled.setOnCheckedChangeListener { _, checked ->
+            details.visibility = if (checked) View.VISIBLE else View.GONE
+            onEnabledChanged(checked)
+        }
+        return ButtonPlusComponents(enabled, mode, middle, stick, stickMax, payloads, doubleTapRun)
     }
 
     private fun addButtonAimUI(
@@ -2259,6 +2349,7 @@ class PropertySheetBuilder(
         )
         largeActionButton(actions, "Apply aiming feel only").setOnClickListener {
             if (profile.applyAimTuningTo(model)) {
+                turnOffConflictingButtonPlus()
                 onPropertiesUpdated()
                 actionDialog?.dismiss()
                 listDialog?.dismiss()
@@ -2270,6 +2361,7 @@ class PropertySheetBuilder(
         }
         largeActionButton(actions, "Apply complete profile").setOnClickListener {
             if (profile.applyCompleteTo(model)) {
+                turnOffConflictingButtonPlus()
                 onPropertiesUpdated()
                 actionDialog?.dismiss()
                 listDialog?.dismiss()
@@ -3274,7 +3366,8 @@ class PropertySheetBuilder(
             model.holdDurationMs = components.holdDurationField.text.toString().toLongOrNull() ?: 400L
             val autoTapRequested = components.autoTapEnabled.isChecked
             val autoTapBlockedByAim = components.buttonAim?.enabled?.isChecked == true ||
-                components.buttonDirectional?.enabled?.isChecked == true
+                components.buttonDirectional?.enabled?.isChecked == true ||
+                components.buttonPlus?.enabled?.isChecked == true
             val autoTapPayloadError = autoTapUnsupportedPayloadReason(model.payload)
             model.autoTapEnabled = autoTapRequested && !autoTapBlockedByAim &&
                 autoTapPayloadError == null
@@ -3286,7 +3379,7 @@ class PropertySheetBuilder(
                 Toast.makeText(
                     context,
                     autoTapPayloadError
-                        ?: "Toggle auto-tap is unavailable with Button Aim or directional button inputs.",
+                        ?: "Toggle auto-tap is unavailable with Button Aim, Button+ or directional button inputs.",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -3294,13 +3387,15 @@ class PropertySheetBuilder(
             components.buttonAim?.let(::saveButtonAimProperties)
             components.buttonDirectional?.let(::saveButtonDirectionalProperties)
             model.macroModeEnabled = components.macroMode.isChecked && !model.holdToggle &&
-                !model.autoTapEnabled && !model.buttonAimEnabled && !model.buttonDirectional.enabled
+                !model.autoTapEnabled && !model.buttonAimEnabled && !model.buttonDirectional.enabled &&
+                components.buttonPlus?.enabled?.isChecked != true
             if (model.macroModeEnabled) {
                 ButtonMacroController.validationError(model.payload)?.let { error ->
                     Toast.makeText(context, "Macro Mode: $error", Toast.LENGTH_LONG).show()
                 }
             }
             if (model.buttonDirectional.enabled && !model.buttonAimEnabled) model.holdToggle = false
+            components.buttonPlus?.let(::saveButtonPlusProperties)
             components.pageAction?.let { fields ->
                 val action = PageAction.entries[
                     fields.action.selectedItemPosition.coerceIn(0, PageAction.entries.lastIndex)
@@ -3315,6 +3410,7 @@ class PropertySheetBuilder(
                     model.autoTapEnabled = false
                     model.buttonAimEnabled = false
                     model.buttonDirectional.enabled = false
+                    model.buttonPlus = model.buttonPlus.copy(enabled = false)
                     model.buttonAimOneShotAlternateEnabled = false
                     model.buttonAimPayloadTiming = ButtonAimPayloadTiming.IMMEDIATE
                 }
@@ -3552,6 +3648,37 @@ class PropertySheetBuilder(
         model.buttonDirectional = settings
     }
 
+    private fun saveButtonPlusProperties(fields: ButtonPlusComponents) {
+        val previous = model.buttonPlus
+        fun payload(section: ButtonPlusSection) = fields.payloads.getValue(section).text.toString().trim()
+        model.buttonPlus = ButtonPlusSettings(
+            enabled = fields.enabled.isChecked,
+            mode = ButtonPlusMode.entries[fields.mode.selectedItemPosition.coerceIn(ButtonPlusMode.entries.indices)],
+            middlePercent = fields.middle.floatValue(previous.middlePercent)
+                .coerceIn(0f, ButtonPlusSettings.MAX_MIDDLE_PERCENT),
+            stick = ButtonPlusStick.entries[fields.stick.selectedItemPosition.coerceIn(ButtonPlusStick.entries.indices)],
+            stickMaxPercent = fields.stickMax.floatValue(previous.stickMaxPercent).coerceIn(1f, 100f),
+            upPayload = payload(ButtonPlusSection.UP),
+            upRightPayload = payload(ButtonPlusSection.UP_RIGHT),
+            rightPayload = payload(ButtonPlusSection.RIGHT),
+            downRightPayload = payload(ButtonPlusSection.DOWN_RIGHT),
+            downPayload = payload(ButtonPlusSection.DOWN),
+            downLeftPayload = payload(ButtonPlusSection.DOWN_LEFT),
+            leftPayload = payload(ButtonPlusSection.LEFT),
+            upLeftPayload = payload(ButtonPlusSection.UP_LEFT),
+            doubleTapRunLatch = fields.doubleTapRun.isChecked
+        )
+        turnOffConflictingButtonPlus()
+    }
+
+    /** Keeps every Button+ value, so fixing the conflict only needs the checkbox again. */
+    private fun turnOffConflictingButtonPlus() {
+        if (!model.buttonPlus.enabled) return
+        val error = model.buttonPlusError() ?: return
+        model.buttonPlus = model.buttonPlus.copy(enabled = false)
+        Toast.makeText(context, "Button+ turned off: $error", Toast.LENGTH_LONG).show()
+    }
+
     private fun saveButtonAimProperties(fields: ButtonAimComponents) {
         model.buttonAimEnabled = fields.enabled.isChecked
         model.buttonAimOutput = when (fields.aimOutput.selectedItemPosition) {
@@ -3770,6 +3897,16 @@ class PropertySheetBuilder(
         val firstPayload: EditText,
         val secondDistance: EditText,
         val secondPayload: EditText
+    )
+
+    private data class ButtonPlusComponents(
+        val enabled: CheckBox,
+        val mode: Spinner,
+        val middle: EditText,
+        val stick: Spinner,
+        val stickMax: EditText,
+        val payloads: Map<ButtonPlusSection, EditText>,
+        val doubleTapRun: CheckBox
     )
 
     private data class ButtonDirectionalComponents(

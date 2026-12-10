@@ -10,7 +10,8 @@ enum class ButtonAimPayloadOwner {
     BASE,
     ALTERNATE,
     DIRECTION_BASE,
-    DIRECTION_ADDITION
+    DIRECTION_ADDITION,
+    BUTTON_PLUS
 }
 
 /** Pulse tokens run once for a momentary gesture or repeat while a latched lease is retained. */
@@ -256,6 +257,16 @@ class ButtonAimPayloadExecutor(
             outputCount = leaseState?.outputs?.size ?: 0,
             edgeActionCount = edgeActionCount
         )
+    }
+
+    /** Holds an exact stick position, which the fixed-direction LS:/RS: commands can't express. */
+    fun activateStickPosition(
+        owner: ButtonAimPayloadOwner, stickName: String, x: Float, y: Float
+    ): ButtonAimPayloadLease {
+        val state = LeaseState(ButtonAimPayloadLease(nextLeaseId++, owner))
+        leases[state.lease.id] = state
+        replaceLeaseOutput(state, DesiredOutput.StickMacro(stickName, x, y), ButtonAimPulseMode.ONCE)
+        return state.lease
     }
 
     private fun activateModified(

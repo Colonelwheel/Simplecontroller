@@ -95,6 +95,7 @@ class AndroidFloatingRingBackend(
         val scope=root.child("movement")
         ManualStickArbiter.registerOutputScope(moveOwner,scope)
         if(!moveOwned) {
+            SwipeManager.releaseRetainedButtonPlus(name)
             moveOwned=ManualStickArbiter.acquire(name,moveOwner,allowRetainedTakeover=true) {
                 moveOwned=false;scope.releaseAllClaims();onMovementReplaced()
             }.acquired

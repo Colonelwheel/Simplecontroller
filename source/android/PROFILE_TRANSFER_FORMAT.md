@@ -100,10 +100,13 @@ transport settings, theme, the current-profile preference, and other app/device 
 
 - Transfer version: `1`
 - Maximum backup version: `3`; writers use `3` when the full-ring preset library is present, `2` for boost profiles without full-ring presets, otherwise `1`. Historical backups 1 and 2 remain readable. Nonempty boost libraries require at least version 2; nonempty full-ring preset libraries require version 3. Future envelope and nested preset versions are rejected before decoding.
-- Maximum nested controller-profile format: `19` on dev (formats `2` through `17` remain importable).
+- Maximum nested controller-profile format: `20` on dev (formats `2` through `17` and `19` remain importable).
   Format `18` is reserved for the separate Wizard test build and is rejected, so its settings are never
   silently dropped.
-- Writers use `19` when a control stores any manual three-stage TouchAim contact option (click lock,
+- Writers use `20` when a control stores any non-default `buttonPlus` value, including a turned-off
+  one. Raw preflight rejects it in a lower format. A conflicting Button+ in an import is turned off with a
+  warning and keeps its values.
+- Writers otherwise use `19` when a control stores any manual three-stage TouchAim contact option (click lock,
   per-stage latch or quick rise, growth thresholds or easing-off smoothing), including inactive
   non-default values. Raw preflight compares each option object with its defaults before typed decoding.
 - Writers use `17` only when U is stored or `macroModeEnabled` is true, including

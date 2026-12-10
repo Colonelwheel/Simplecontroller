@@ -197,7 +197,7 @@ class SwipeHandler {
 
     private fun ControlView.isDirectButtonSurface(): Boolean =
         model.type == ControlType.BUTTON &&
-            (model.buttonAimEnabled || model.buttonDirectional.enabled)
+            (model.buttonAimEnabled || model.buttonDirectional.enabled || model.buttonPlus.enabled)
 
     /**
      * Forward a cloned MotionEvent with action translated to *newAction*.

@@ -151,7 +151,7 @@ and safely does nothing. Deleting a page reports how many controls reference it.
 the only page or delete Home until another page becomes Home.
 
 Page actions run only inside Android; they are never sent to the Windows receiver or Pico. They
-activate once per intentional press and cannot use Hold Toggle, Turbo, Auto-Tap, Button Aim, directional button inputs, or
+activate once per intentional press and cannot use Hold Toggle, Turbo, Auto-Tap, Button Aim, Button+, directional button inputs, or
 delayed/on-release behavior.
 
 ### Safety and startup behavior
@@ -281,7 +281,7 @@ A again during 500–600 ms, then B during 800–900 ms. Matching D values let
 different buttons press together. Extra taps during a run are ignored.
 
 Macro Mode runs once and ignores global Hold and Turbo. It is separate from
-Hold Toggle, Auto-Tap, Button Aim and directional button inputs; R repeat
+Hold Toggle, Auto-Tap, Button Aim, Button+ and directional button inputs; R repeat
 commands are excluded. Release All, cancellation and normal app cleanup stop it.
 With Macro Mode off, source release still cancels pending delayed commands.
 See [the porting contract](MACRO_MODE_AND_PAYLOAD_PORTING.md) for all timing rules.
@@ -414,7 +414,7 @@ Each repeated press lasts for half the interval, up to 50 ms:
 - 40 ms interval: about 20 ms down and 20 ms up;
 - 16 ms interval: about 8 ms down and 8 ms up.
 
-Auto-Tap supports Xbox buttons, keyboard keys, mouse buttons, triggers, fixed-direction stick macros, and combinations. It cannot be combined with Hold Toggle, Button Aim, or directional button inputs. It deliberately refuses `RELEASE_ALL`, `CAMERA_FOLLOW`, and `SCROLL_MODE_TOGGLE`.
+Auto-Tap supports Xbox buttons, keyboard keys, mouse buttons, triggers, fixed-direction stick macros, and combinations. It cannot be combined with Hold Toggle, Button Aim, Button+, or directional button inputs. It deliberately refuses `RELEASE_ALL`, `CAMERA_FOLLOW`, and `SCROLL_MODE_TOGGLE`.
 
 Auto-Tap also stops automatically when you use Release All, enter Edit mode, remove or reconfigure the control, switch layouts, disconnect, or leave the app.
 
@@ -567,6 +567,47 @@ lifting still releases the directional additions. Toggle Auto-Tap and local page
 be combined with it. Standalone directional buttons use an immediate base payload and do not use
 Hold Toggle. Directional mode does not use global Turbo. Payloads must have matched releases; state toggles and Release All
 are excluded from this mode.
+
+## Button+
+
+Edit a Button and check **Add an input from where I first touch**. The spot you first touch picks an
+extra input, and it stays on until you lift. Sliding never changes it, so sliding is free for aiming.
+The ordinary **Payload**, Hold Toggle, Turbo and **Aim while pressed** work as usual.
+
+Example: a Shoot button with payload `RT:1.0`, Aim while pressed, and `LS:R60` as its Right payload.
+Touch the right side and swipe far left: you walk right at 60%, shoot, and aim left.
+
+| Setting | What it does |
+| --- | --- |
+| **Stick (position you touch)** | Holds the left or right stick where you landed, stronger farther from the middle. **Strongest tilt** limits it, for example 60%. |
+| **4-way sections** | One payload each for Top, Right, Bottom and Left. |
+| **8-way sections** | Adds the four corners, for example `LS:UR60` for Top right. |
+| **Middle area that adds nothing** | Touching here sends only the ordinary payload. The default is 20% of the button; 0 turns it off. |
+| **Double-tap the top to run** | See below. |
+
+Section payloads accept any command that can be held, including `(D...)`, `(U...)` and the other
+timing suffixes. A blank section adds nothing. Faint lines on the Button show the sections. **Exclude from Camera
+Follow** also applies to the left-stick movement Button+ sends.
+
+**Double-tap the top to run** holds the left stick fully forward and taps left stick click once, then
+stays on after you lift so another control such as Touch Aim can steer. The Button turns green and
+shows **RUN**. Both taps must be quick (180 ms or less, at most 120 ms apart) and nearly still. The next touch
+on the Button ends the run and starts its normal action at once: touch the right side to go right, or
+the top to go back to that section's own amount. The two taps still fire the ordinary payload, and
+fast tapping on the top can start a run; tap in the middle area to avoid that.
+
+How it fits with other controls:
+
+- If Hold Toggle latches the Button, its direction stays on too. The tap that unlatches it stops both.
+- If a stick without auto-center is still walking you, a Button+ direction on that stick replaces it, and
+  you stand still after lifting. Landing in the middle area leaves that stick walking.
+- Moving a stick control for the same stick, Recenter, Release All and Edit mode end a run.
+- Global Swipe cannot move this touch to another control.
+- It cannot be combined with Macro Mode, Auto-Tap, local page or floating actions, or **Add inputs as finger moves**.
+- Button Aim and Button+ cannot use the same stick. The editor turns Button+ off and says why, keeping its settings.
+
+A profile that stores Button+ settings, even turned off, needs controller format 20. Older app
+versions refuse to open it, so duplicate a profile first if you may go back.
 
 ## Button Aim
 

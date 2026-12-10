@@ -751,6 +751,7 @@ object SwipeManager {
                 it.stopContinuousSending()
                 it.stopDirectionalCommands()
                 it.releaseTouchAim()
+                it.releaseButtonPlus()
                 it.releaseButtonAim()
                 it.releaseButtonDirections()
             }
@@ -778,8 +779,20 @@ object SwipeManager {
         allViews.forEach { it.stopContinuousSendingForStick(stickName) }
     }
 
+    /** A Button+ direction or run latch replaces whatever was left holding this stick. */
+    fun takeOverRetainedStick(stickName: String) {
+        ManualStickArbiter.releaseRetained(stickName)
+        allViews.forEach { it.yieldRetainedStick(stickName) }
+    }
+
+    /** Manual stick movement or Recenter ends Button+ output still held on the same stick. */
+    fun releaseRetainedButtonPlus(stickName: String) {
+        allViews.forEach { it.releaseRetainedButtonPlus(stickName) }
+    }
+
     fun releaseAllButtonAimSurfaces() {
         allViews.forEach {
+            it.releaseButtonPlus()
             it.releaseButtonAim()
             it.releaseButtonDirections()
         }
@@ -812,6 +825,8 @@ object SwipeManager {
      */
     fun recenterAllSticks() {
         floatingRings.toList().forEach { it.recenterMovement() }
+        releaseRetainedButtonPlus("LS")
+        releaseRetainedButtonPlus("RS")
         // Button Aim retention owns a canonical stick independently of ordinary Stick views.
         // Center it first so its generation is invalidated before any terminal packet is sent.
         allViews.forEach { it.recenterButtonAimStick() }

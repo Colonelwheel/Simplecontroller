@@ -1,5 +1,6 @@
 package com.example.simplecontroller.io
 
+import com.example.simplecontroller.model.ButtonPlusSettings
 import com.example.simplecontroller.model.PayloadModifiers
 import com.example.simplecontroller.model.TouchAimClickLockSettings
 import com.example.simplecontroller.model.TouchAimGrowthSettings
@@ -23,7 +24,9 @@ private val actionFields = setOf(
     "leftBoostCommand", "rightBoostCommand", "upSuperBoostCommand", "downSuperBoostCommand",
     "leftSuperBoostCommand", "rightSuperBoostCommand", "firstPayload", "secondPayload", "lowPayload",
     "mediumPayload", "highPayload", "aimPayload", "shootPayload", "adsPayload", "firePayload",
-    "up", "down", "left", "right"
+    "up", "down", "left", "right",
+    "upPayload", "upRightPayload", "rightPayload", "downRightPayload",
+    "downPayload", "downLeftPayload", "leftPayload", "upLeftPayload"
 )
 private val stageSensitivityFields = setOf(
     "touchAimAimOnlySensitivity", "touchLowSensitivity", "touchMediumSensitivity", "touchHighSensitivity",
@@ -115,6 +118,16 @@ internal fun JsonElement.hasTouchAimContactOptionConfiguration(): Boolean = when
             (key in contactClickLockFields &&
                 value.differsFrom(TouchAimClickLockSettings.serializer(), TouchAimClickLockSettings())) ||
             value.hasTouchAimContactOptionConfiguration()
+    }
+    else -> false
+}
+
+/** Raw check for the format 20 Button+ settings, including ones that are turned off. */
+internal fun JsonElement.hasButtonPlusConfiguration(): Boolean = when (this) {
+    is JsonArray -> any { it.hasButtonPlusConfiguration() }
+    is JsonObject -> any { (key, value) ->
+        (key == "buttonPlus" && value.differsFrom(ButtonPlusSettings.serializer(), ButtonPlusSettings())) ||
+            value.hasButtonPlusConfiguration()
     }
     else -> false
 }

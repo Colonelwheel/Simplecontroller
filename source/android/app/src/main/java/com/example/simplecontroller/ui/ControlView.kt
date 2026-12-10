@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Paint.Style
+import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
 import android.os.Vibrator
@@ -84,6 +85,7 @@ class ControlView(
             continuousSender.isActive() || autoTapController?.isActive == true ||
             (autoTapPayloadExecutor?.activeLeaseCount() ?: 0) > 0 ||
             buttonAimHandler?.hasRuntimeState() == true || buttonDirectionalHandler?.hasRuntimeState() == true ||
+            buttonPlusHandler?.hasRuntimeState() == true ||
             touchAimHandler?.hasRuntimeState() == true || directionalHandler.hasRuntimeState() || uiHelper.hasPendingOutputWork()
         UdpClient.setLegacyOutputBusy(this, !UdpClient.floatingSupported && busy)
     }
@@ -150,6 +152,13 @@ class ControlView(
         root.child("button-action").setRetained(
             buttonAimHandler?.isReplaceableRetainedOutput() == true, ::releaseFloatingRuntime
         )
+        if (model.buttonPlus.enabled) {
+            // Losing the stick to another control must not unlatch this button's base payload.
+            root.child(BUTTON_PLUS_SLOT).setRetained(buttonPlusHandler?.isRetained == true) {
+                buttonPlusHandler?.releaseRetained()
+                invalidate()
+            }
+        }
         root.child("directional-stick").setRetained(
             !physicalGestureActive && directionalHandler.hasRuntimeState(), ::releaseFloatingRuntime
         )
@@ -166,6 +175,8 @@ class ControlView(
         set(value) {
             val oldValue = field
             field = value
+
+            if (oldValue && !value) buttonPlusHandler?.onBaseUnlatched()
 
             // If we're turning off latched mode, release any held buttons
             if (oldValue && !value && model.type == ControlType.BUTTON &&
@@ -236,6 +247,10 @@ class ControlView(
     private val autoTapController: ButtonAutoTapController?
     private var autoTapLease: ButtonAimPayloadLease? = null
     private val buttonDirectionalHandler: ButtonDirectionalGestureHandler?
+    private val buttonPlusHandler: ButtonPlusHandler?
+    private var buttonPlusPointerId = MotionEvent.INVALID_POINTER_ID
+    private var buttonPlusTouchRouted = false
+    private var buttonPlusBaseWasLatched = false
     private var retainedButtonAimStickName: String? = null
     private val buttonAimOutput = AimOutputSession(
         ownerToken = Any(),
@@ -255,6 +270,7 @@ class ControlView(
 
     // Paint for drawing the control
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val buttonPlusClip = Path()
 
     // System vibrator for stronger haptic feedback
     private val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
@@ -443,6 +459,21 @@ class ControlView(
             )
         }
 
+        // Its own executor and output slot keep Hold, Turbo and aim independent of Button+.
+        buttonPlusHandler = if (model.type == ControlType.BUTTON) {
+            ButtonPlusHandler(
+                settings = { model.buttonPlus },
+                executor = uiHelper.createButtonAimPayloadExecutor(BUTTON_PLUS_SLOT),
+                takeOverStick = SwipeManager::takeOverRetainedStick,
+                onPayloadError = { reason ->
+                    Toast.makeText(context, "Button+: $reason", Toast.LENGTH_SHORT).show()
+                },
+                onRunLatched = {
+                    if (!model.buttonAimEnabled || model.buttonAimHaptics) triggerStrongVibration(80)
+                }
+            )
+        } else null
+
         SwipeManager.registerControl(this)
 
         // Initial UI updates
@@ -485,6 +516,7 @@ class ControlView(
                 val cornerRadius = min(width, height) / 3f
                 val aimState = buttonAimHandler?.visualState ?: ButtonAimVisualState.IDLE
                 val activeAimColor = when {
+                    buttonPlusHandler?.isRunLatched == true -> Color.rgb(46, 125, 50)
                     autoTapController?.isActive == true -> Color.rgb(0, 150, 136)
                     !model.buttonAimEnabled -> null
                     aimState == ButtonAimVisualState.ALTERNATE_RESET_READY -> Color.rgb(46, 125, 50)
@@ -513,6 +545,7 @@ class ControlView(
                     paint.color = ContextCompat.getColor(context, R.color.button_blue)
                     c.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), cornerRadius, cornerRadius, paint)
                 }
+                if (model.buttonPlus.enabled) drawButtonPlus(c, cornerRadius)
                 retainedButtonAimStickName?.let { stickName ->
                     val badgeRadius = (min(width, height) * 0.13f).coerceAtLeast(11f)
                     val badgeX = width - badgeRadius - 6f
@@ -567,6 +600,46 @@ class ControlView(
                 c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
             }
             ControlType.TOUCH_AIM -> drawTouchAim(c)
+        }
+    }
+
+    /** Faint section dividers and middle area, plus a clear label while the run is latched. */
+    private fun drawButtonPlus(canvas: Canvas, cornerRadius: Float) {
+        val halfWidth = width / 2f
+        val halfHeight = height / 2f
+        val middle = model.buttonPlus.middlePercent / 100f
+        canvas.save()
+        buttonPlusClip.rewind()
+        buttonPlusClip.addRoundRect(
+            0f, 0f, width.toFloat(), height.toFloat(), cornerRadius, cornerRadius, Path.Direction.CW
+        )
+        canvas.clipPath(buttonPlusClip)
+        paint.style = Style.STROKE
+        paint.strokeWidth = 2f
+        paint.color = Color.argb(90, 255, 255, 255)
+        if (middle > 0f) {
+            canvas.drawOval(
+                halfWidth * (1f - middle), halfHeight * (1f - middle),
+                halfWidth * (1f + middle), halfHeight * (1f + middle), paint
+            )
+        }
+        buttonPlusDividers(model.buttonPlus).forEach { (dx, dy) ->
+            // Past the edge on purpose: the rounded outline clips each line.
+            canvas.drawLine(
+                halfWidth * (1f + dx * middle), halfHeight * (1f + dy * middle),
+                halfWidth * (1f + dx * 2f), halfHeight * (1f + dy * 2f), paint
+            )
+        }
+        canvas.restore()
+        if (buttonPlusHandler?.isRunLatched == true) {
+            paint.style = Style.FILL
+            paint.color = Color.WHITE
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = (height * 0.16f).coerceIn(18f, 42f)
+            paint.isFakeBoldText = true
+            canvas.drawText("RUN", halfWidth, paint.textSize + 8f, paint)
+            paint.isFakeBoldText = false
+            paint.textAlign = Paint.Align.LEFT
         }
     }
 
@@ -632,7 +705,7 @@ class ControlView(
         // Normal game mode
         val directPointerSurface = model.type == ControlType.TOUCH_AIM ||
             (model.type == ControlType.BUTTON &&
-                (model.buttonAimEnabled || model.buttonDirectional.enabled))
+                (model.buttonAimEnabled || model.buttonDirectional.enabled || model.buttonPlus.enabled))
         if (GlobalSettings.globalSwipe && !directPointerSurface) {
             if (e.actionMasked == MotionEvent.ACTION_DOWN) {
                 // Avoid rapid repeat unless turbo is on — handled inside playTouch now
@@ -765,6 +838,9 @@ class ControlView(
                         buttonAimHandler?.onTouch(e)
                     }
                     return
+                }
+                if (model.buttonPlus.enabled && !model.autoTapEnabled && !uiHelper.isReleaseAllAction()) {
+                    beforeButtonPlusBase(e)
                 }
                 if (model.buttonAimEnabled && !uiHelper.isReleaseAllAction()) {
                     buttonAimHandler?.onTouch(e)
@@ -1190,12 +1266,53 @@ class ControlView(
             }
         }
         } finally {
+            if (buttonPlusTouchRouted) afterButtonPlusBase(e)
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
                 physicalGestureActive = false
             }
             refreshOutputRetention()
             refreshLegacyOutputBusy()
         }
+    }
+
+    /** Runs just before the unchanged base/aim handling of the same event. */
+    private fun beforeButtonPlusBase(e: MotionEvent) {
+        val plus = buttonPlusHandler ?: return
+        buttonPlusTouchRouted = true
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                buttonPlusPointerId = e.getPointerId(0)
+                buttonPlusBaseWasLatched = isLatched
+                plus.onDown(e.x, e.y, width.toFloat(), height.toFloat(), e.eventTime)
+                // A latched button's next touch may only unlatch it, so the base decides first.
+                if (!isLatched) {
+                    plus.startDirection()
+                    refreshOutputRetention()
+                }
+            }
+            MotionEvent.ACTION_MOVE -> e.findPointerIndex(buttonPlusPointerId).takeIf { it >= 0 }?.let {
+                plus.onMove(e.getX(it), e.getY(it))
+            }
+        }
+    }
+
+    private fun afterButtonPlusBase(e: MotionEvent) {
+        buttonPlusTouchRouted = false
+        val plus = buttonPlusHandler ?: return
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val basePressed =
+                    if (model.buttonAimEnabled) buttonAimHandler?.hasActiveGesture() == true else isPressed
+                if (!basePressed) plus.stopDirection()
+                else if (buttonPlusBaseWasLatched) plus.startDirection()
+            }
+            MotionEvent.ACTION_UP ->
+                plus.onUp(e.eventTime, isLatched || buttonAimHandler?.isLatchPending() == true)
+            MotionEvent.ACTION_CANCEL -> plus.onCancel(isLatched)
+            MotionEvent.ACTION_POINTER_UP ->
+                if (e.getPointerId(e.actionIndex) == buttonPlusPointerId) plus.onCancel(isLatched)
+        }
+        if (e.actionMasked != MotionEvent.ACTION_MOVE) invalidate()
     }
 
     /**
@@ -1365,7 +1482,28 @@ class ControlView(
         refreshLegacyOutputBusy()
     }
 
+    /** Stop walking from a no-auto-center Stick that a Button+ output on another control replaces. */
+    fun yieldRetainedStick(stickName: String) {
+        releaseRetainedButtonPlus(stickName)
+        val isStick = model.type == ControlType.STICK || model.type == ControlType.CURVED_STICK ||
+            model.type == ControlType.RADIAL_CURVED_STICK
+        if (isStick && !physicalGestureActive && continuousSender.isActive() &&
+            ManualStickArbiter.canonicalStickName(model.payload) ==
+            ManualStickArbiter.canonicalStickName(stickName)
+        ) recenterStickOutput()
+    }
+
+    fun releaseRetainedButtonPlus(stickName: String) {
+        val name = if (ManualStickArbiter.canonicalStickName(stickName) == "STICK_R") "RS" else "LS"
+        if (buttonPlusHandler?.releaseRetained(name) == true) {
+            refreshOutputRetention()
+            refreshLegacyOutputBusy()
+            invalidate()
+        }
+    }
+
     fun stopContinuousSendingForStick(stickName: String) {
+        releaseRetainedButtonPlus(stickName)
         if ((model.type == ControlType.STICK || model.type == ControlType.CURVED_STICK ||
                 model.type == ControlType.RADIAL_CURVED_STICK) &&
             ManualStickArbiter.canonicalStickName(model.payload) ==
@@ -1427,6 +1565,13 @@ class ControlView(
         }
     }
 
+    fun releaseButtonPlus() {
+        buttonPlusHandler?.takeIf { it.hasRuntimeState() }?.let {
+            it.releaseAll()
+            invalidate()
+        }
+    }
+
     fun releaseButtonDirections() {
         buttonDirectionalHandler?.takeIf { it.hasRuntimeState() }?.releaseAll()
     }
@@ -1442,6 +1587,8 @@ class ControlView(
         macroPointerId = MotionEvent.INVALID_POINTER_ID
         activationGestureConsumed = false
         pageActionGestureConsumed = false
+        // First, so unlatching the base below can't send a timed Button+ release.
+        releaseButtonPlus()
         val buttonAimOwnedRuntime = buttonAimHandler?.hasRuntimeState() == true
         val buttonDirectionsOwnedRuntime = buttonDirectionalHandler?.hasRuntimeState() == true
         if (buttonAimOwnedRuntime) buttonAimHandler?.hardReset()

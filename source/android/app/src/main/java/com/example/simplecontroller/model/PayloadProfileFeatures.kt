@@ -10,7 +10,8 @@ fun Control.actionPayloads(): List<String> = listOf(
     touchAimClickLock.payload
 ) + extendedBoost.outerCommands.values() +
     listOf(buttonDirectional.up, buttonDirectional.left, buttonDirectional.right, buttonDirectional.down)
-        .flatMap { listOf(it.firstPayload, it.secondPayload) }
+        .flatMap { listOf(it.firstPayload, it.secondPayload) } +
+    ButtonPlusSection.entries.map(buttonPlus::payload)
 
 fun RingBoostSettings.actionPayloads(): List<String> = directionalPayloads.values() + payload
 

@@ -68,6 +68,7 @@ class ButtonAimHandler(
     private var phaseState = OneShotAlternateState()
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
     private var holdThresholdReached = false
+    private var latchWhenDelayedBaseFires = false
     private var legacyPayloadHeld = false
     private var legacyTurboActive = false
     private var baseLease: ButtonAimPayloadLease? = null
@@ -141,6 +142,10 @@ class ButtonAimHandler(
     }
 
     fun hasActiveGesture(): Boolean = activePointerId != MotionEvent.INVALID_POINTER_ID
+
+    /** A lifted delayed Base is still waiting to fire and will latch when it does. */
+    fun isLatchPending(): Boolean =
+        gestureState == GestureState.BASE_WAITING_TO_FIRE && latchWhenDelayedBaseFires
 
     /** Lifecycle/profile/property cleanup. Unlike an alternate touch cancel, this always resets. */
     fun hardReset() {
@@ -598,6 +603,7 @@ class ButtonAimHandler(
             } else if (gestureOwnsAimOutput) {
                 aimOutput.detachPointerKeepingOutput()
             }
+            latchWhenDelayedBaseFires = latchOnFire
             gestureState = GestureState.BASE_WAITING_TO_FIRE
             setVisualState(ButtonAimVisualState.WAITING_TO_FIRE)
             delayedFireRunnable = Runnable {

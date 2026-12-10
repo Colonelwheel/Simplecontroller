@@ -58,7 +58,7 @@ Use large targets and put frequently used actions near your easiest resting posi
 
 In Edit, tap **Editing page: Base ▾** to duplicate the current page, add a blank page, import a saved profile's page, rename a page, or choose Home. Each page has its own complete controls. Duplicated pages are independent copies.
 
-An ordinary Button's **Local page action** can Go to a page, Toggle a page, Return to the previous page, or Go Home. Choose the destination in the editor. Page actions are local navigation, and cannot combine with Hold Toggle, Turbo, Auto-Tap, Button Aim, or directional Button behavior. A page change cleans up active output; arrange navigation so every playing page has an easy return route. Reopening a profile starts on Home.
+An ordinary Button's **Local page action** can Go to a page, Toggle a page, Return to the previous page, or Go Home. Choose the destination in the editor. Page actions are local navigation, and cannot combine with Hold Toggle, Turbo, Auto-Tap, Button Aim, Button+, or directional Button behavior. A page change cleans up active output; arrange navigation so every playing page has an easy return route. Reopening a profile starts on Home.
 
 Use **Edit in Landscape / Edit in Portrait** to edit without physically rotating the phone. Each page keeps separate positions and sizes for the two orientations. **Play lock: Portrait / Landscape** chooses the orientation applied when you tap Done. Orientation changes release active output. The first switch of an older profile creates a fitted arrangement for its missing orientation.
 
@@ -136,17 +136,19 @@ X360A(U100),X360A(D500)(U100),X360B(D800)(U100)
 
 The first payload presses Ctrl+Alt+Tab together for 90 ms. The second presses A during 0–100 ms, A again during 500–600 ms, and B during 800–900 ms. Each D is measured independently from initial activation; commas do not add waits or release another command.
 
-Macro Mode ignores global Hold/Turbo, rejects R repetition, and cannot combine with Hold Toggle, Auto-Tap, Button Aim, or directional button inputs. Additional taps while it runs are ignored. Release All and hard cancellation stop pending and active commands. Outside Macro Mode, U caps an individual press duration; releasing its source early still follows normal cancellation rules. See [the complete timing contract](source/android/MACRO_MODE_AND_PAYLOAD_PORTING.md).
+Macro Mode ignores global Hold/Turbo, rejects R repetition, and cannot combine with Hold Toggle, Auto-Tap, Button Aim, Button+, or directional button inputs. Additional taps while it runs are ignored. Release All and hard cancellation stop pending and active commands. Outside Macro Mode, U caps an individual press duration; releasing its source early still follows normal cancellation rules. See [the complete timing contract](source/android/MACRO_MODE_AND_PAYLOAD_PORTING.md).
 
 ## Holding, repeating, and sliding
 
 **Hold Toggle** keeps one Button's action held after lift. Enable it in the Button's properties and set its hold time. Hold until the threshold and vibration, then lift; tap again to release. A short touch ending before the threshold does nothing. The default threshold is 500 ms; adjust it to your comfortable timing.
 
-**Turbo** repeats compatible ordinary Buttons while your finger remains down. Its interval is in milliseconds. **Toggle Auto-Tap** is a per-Button alternative: tap once to start repeating and tap again to stop. It cannot combine with Hold Toggle, Button Aim, or directional Button inputs. Avoid stacking repeat methods on one control.
+**Turbo** repeats compatible ordinary Buttons while your finger remains down. Its interval is in milliseconds. **Toggle Auto-Tap** is a per-Button alternative: tap once to start repeating and tap again to stop. It cannot combine with Hold Toggle, Button Aim, Button+, or directional Button inputs. Avoid stacking repeat methods on one control.
 
 For a timed trigger pulse, `RT:1.0P0.3` requests a full right-trigger press for 0.3 seconds. On an ordinary nonlatched Button it is a finite pulse; lifting can release it earlier. With Hold Toggle, the duration becomes the whole repeating cycle, divided between pressed and released. Keep Pulse separate from Turbo and Auto-Tap.
 
-**Swipe** lets a continuous touch transfer between compatible controls. Start on a control and slide across its neighbors. Button Aim and directional Buttons keep their own captured gestures. Disable Swipe when a stick gesture needs to travel beyond its visible boundary.
+**Swipe** lets a continuous touch transfer between compatible controls. Start on a control and slide across its neighbors. Button Aim, Button+ and directional Buttons keep their own captured gestures. Disable Swipe when a stick gesture needs to travel beyond its visible boundary.
+
+**Button+** adds a second input chosen by where you first touch a Button, so one finger can walk, aim and shoot. Land on the right side of a Shoot button with `LS:R60` there and you walk right while shooting; sliding only aims. Lifting stops both. Choose a true stick, 4-way or 8-way sections, and optionally **Double-tap the top to run**. See [Button+ in the Android guide](source/android/SIMPLECONTROLLER_USER_GUIDE.md#button).
 
 ## Movement and aiming controls
 

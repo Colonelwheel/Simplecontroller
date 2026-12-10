@@ -113,8 +113,10 @@ internal class ManualStickOwnershipRegistry {
         return true
     }
 
-    fun hasRetainedOwner(stickName: String): Boolean =
-        owners[stickName]?.state == ManualStickOwnerState.RETAINED
+    fun hasRetainedOwner(stickName: String): Boolean = retainedOwnership(stickName) != null
+
+    fun retainedOwnership(stickName: String): ManualStickOwnership? =
+        owners[stickName]?.takeIf { it.state == ManualStickOwnerState.RETAINED }
 
     fun isOccupied(stickName: String): Boolean = owners.containsKey(stickName)
 }
@@ -217,6 +219,15 @@ object ManualStickArbiter {
             didRelease
         }
         return released
+    }
+
+    /** Centers a stick that was left held after a lift; an active finger keeps its stick. */
+    fun releaseRetained(stickName: String): Boolean {
+        val canonical = canonicalStickName(stickName)
+        val retained = synchronized(this) { registry.retainedOwnership(canonical) } ?: return false
+        if (!release(canonical, retained.owner, center = true)) return false
+        retained.onYielded(canonical)
+        return true
     }
 
     fun canonicalStickName(raw: String): String {

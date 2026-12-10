@@ -16,6 +16,8 @@ import com.example.simplecontroller.model.stageTouchAimTuningValidationError
 import com.example.simplecontroller.model.touchAimContactOptionsValidationError
 import com.example.simplecontroller.model.RESERVED_WIZARD_CONTROLLER_PROFILE_FORMAT_VERSION
 import com.example.simplecontroller.model.TOUCH_AIM_CONTACT_OPTIONS_CONTROLLER_PROFILE_FORMAT_VERSION
+import com.example.simplecontroller.model.BUTTON_PLUS_CONTROLLER_PROFILE_FORMAT_VERSION
+import com.example.simplecontroller.model.buttonPlusError
 import com.example.simplecontroller.model.actionPayloads
 import com.example.simplecontroller.model.payloadModifiersValidationError
 import com.example.simplecontroller.model.Control
@@ -118,8 +120,9 @@ fun decodeControllerProfile(text: String, profileName: String): ControllerProfil
     if (normalizedText.trimStart().startsWith("[")) {
         val rawControls = json.parseToJsonElement(normalizedText)
         require(!rawControls.hasPayloadModifierConfiguration() && !rawControls.hasStageTouchAimConfiguration() &&
-            !rawControls.hasButtonMacroConfiguration() && !rawControls.hasTouchAimContactOptionConfiguration()) {
-            "Payload modifiers, Macro Mode, stage tuning and TouchAim click lock/latch options require a versioned controller profile."
+            !rawControls.hasButtonMacroConfiguration() && !rawControls.hasTouchAimContactOptionConfiguration() &&
+            !rawControls.hasButtonPlusConfiguration()) {
+            "Payload modifiers, Macro Mode, stage tuning, TouchAim click lock/latch options and Button+ require a versioned controller profile."
         }
         val controls = json.decodeFromString<List<Control>>(normalizedText)
         val pageId = stableLegacyBasePageId(profileName)
@@ -160,6 +163,9 @@ fun decodeControllerProfile(text: String, profileName: String): ControllerProfil
 internal fun requireFloatingOptionsFormat(profile: JsonObject, version: Int) {
     require(version != RESERVED_WIZARD_CONTROLLER_PROFILE_FORMAT_VERSION) {
         "Profile format $version comes from the separate Wizard test build and isn't supported here."
+    }
+    require(version >= BUTTON_PLUS_CONTROLLER_PROFILE_FORMAT_VERSION || !profile.hasButtonPlusConfiguration()) {
+        "Button+ requires controller profile format $BUTTON_PLUS_CONTROLLER_PROFILE_FORMAT_VERSION."
     }
     require(version >= TOUCH_AIM_CONTACT_OPTIONS_CONTROLLER_PROFILE_FORMAT_VERSION ||
         !profile.hasTouchAimContactOptionConfiguration()) {
@@ -619,17 +625,18 @@ fun validateControllerProfile(
             }
             if (control.pageAction != PageAction.NONE) {
                 if (control.holdToggle || control.autoTapEnabled || control.buttonAimEnabled ||
-                    control.buttonDirectional.enabled ||
+                    control.buttonDirectional.enabled || control.buttonPlus.enabled ||
                     control.buttonAimOneShotAlternateEnabled ||
                     control.buttonAimPayloadTiming != com.example.simplecontroller.model.ButtonAimPayloadTiming.IMMEDIATE
                 ) {
-                    warnings += "Incompatible Hold, Auto Tap, Button Aim, or directional button settings on '${control.name.ifBlank { control.id }}' were disabled for its local page action."
+                    warnings += "Incompatible Hold, Auto Tap, Button Aim, Button+, or directional button settings on '${control.name.ifBlank { control.id }}' were disabled for its local page action."
                 }
                 control = control.copy(
                     holdToggle = false,
                     autoTapEnabled = false,
                     buttonAimEnabled = false,
                     buttonDirectional = control.buttonDirectional.copy(enabled = false),
+                    buttonPlus = control.buttonPlus.copy(enabled = false),
                     buttonAimOneShotAlternateEnabled = false,
                     buttonAimPayloadTiming = com.example.simplecontroller.model.ButtonAimPayloadTiming.IMMEDIATE
                 )
@@ -641,6 +648,12 @@ fun validateControllerProfile(
                     control = control.copy(
                         buttonDirectional = control.buttonDirectional.copy(enabled = false)
                     )
+                }
+            }
+            if (control.buttonPlus.enabled) {
+                control.buttonPlusError()?.let { error ->
+                    warnings += "Button+ on '${control.name.ifBlank { control.id }}' was disabled: $error"
+                    control = control.copy(buttonPlus = control.buttonPlus.copy(enabled = false))
                 }
             }
             control
@@ -728,14 +741,17 @@ fun validateControllerProfileForSave(profile: ControllerProfile): String? {
             }
             if (control.pageAction != PageAction.NONE &&
                 (control.holdToggle || control.autoTapEnabled || control.buttonAimEnabled ||
-                    control.buttonDirectional.enabled ||
+                    control.buttonDirectional.enabled || control.buttonPlus.enabled ||
                     control.buttonAimOneShotAlternateEnabled ||
                     control.buttonAimPayloadTiming != com.example.simplecontroller.model.ButtonAimPayloadTiming.IMMEDIATE)
             ) {
-                return "Local page actions cannot keep Hold, Auto Tap, Button Aim, directional inputs, or delayed timing."
+                return "Local page actions cannot keep Hold, Auto Tap, Button Aim, Button+, directional inputs, or delayed timing."
             }
             if (control.buttonDirectional.enabled) {
                 buttonDirectionalError(control)?.let { return "Directional button inputs: $it" }
+            }
+            if (control.buttonPlus.enabled) {
+                control.buttonPlusError()?.let { return "Button+: $it" }
             }
         }
     }
@@ -763,7 +779,7 @@ fun floatingLocalActionError(control: Control): String? {
     if (control.floatingLocalAction == FloatingLocalAction.NONE) return null
     return if (control.type != ControlType.BUTTON || control.pageAction != PageAction.NONE ||
         control.holdToggle || control.autoTapEnabled || control.buttonAimEnabled ||
-        control.buttonDirectional.enabled || control.buttonAimOneShotAlternateEnabled ||
+        control.buttonDirectional.enabled || control.buttonPlus.enabled || control.buttonAimOneShotAlternateEnabled ||
         control.buttonAimPayloadTiming != com.example.simplecontroller.model.ButtonAimPayloadTiming.IMMEDIATE ||
         control.floatingActionTargetId.isBlank()) {
         "Scoped floating actions require a target and an ordinary immediate Button."

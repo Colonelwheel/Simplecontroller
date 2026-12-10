@@ -90,6 +90,8 @@ data class Control(
     /** A tap starts one finite payload run; only configuration is persisted. */
     var macroModeEnabled: Boolean = false,
     var buttonDirectional: ButtonDirectionalSettings = ButtonDirectionalSettings(),
+    /** Extra output locked to where a touch lands; see ButtonPlus.kt. */
+    var buttonPlus: ButtonPlusSettings = ButtonPlusSettings(),
 
     /* Controller Pages (Android-local action; target is a stable page ID) */
     var pageAction: PageAction = PageAction.NONE,

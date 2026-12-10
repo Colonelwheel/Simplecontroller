@@ -77,7 +77,7 @@ class TouchAimContactOptionsProfileTest {
             ("formatVersion" to JsonPrimitive(18)))
         assertTrue(runCatching { decodeControllerProfile(raw.toString(), "Wizard") }
             .exceptionOrNull()!!.message.orEmpty().contains("Wizard"))
-        val future = """{"formatVersion":20,"pages":[]}"""
+        val future = """{"formatVersion":${MAX_SUPPORTED_CONTROLLER_PROFILE_FORMAT_VERSION + 1},"pages":[]}"""
         assertTrue(runCatching { decodeControllerProfile(future, "Future") }.isFailure)
     }
 
