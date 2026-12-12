@@ -221,10 +221,9 @@ class FloatingControlsEditor(
             val zones=if(existing) page().floatingZones.map { if(it.id==source.id) updated else it }
                 else page().floatingZones+updated
             page().copy(controls=controls(),floatingZones=zones).floatingValidationError()?.let { return@dialog it }
-            if(newGroup) (context as? MainActivity)?.preserveSavedProfileDuringFloatingConversion()
             replaceZones(zones)
             if(newGroup) AlertDialog.Builder(context).setTitle("Keep the existing saved profile?")
-                .setMessage("The group is in the working layout. Save a new profile copy to retain the existing saved profile.")
+                .setMessage("The group is an unsaved change; the saved profile is unchanged until you Save. Save a new profile copy to keep both.")
                 .setPositiveButton("Save a copy") { _,_->saveProfileCopy() }.setNegativeButton("Keep editing",null).show()
             null
         }

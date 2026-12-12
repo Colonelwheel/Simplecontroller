@@ -872,6 +872,9 @@ fun saveControllerProfile(ctx: Context, name: String, profile: ControllerProfile
 fun deleteControllerProfile(ctx: Context, name: String): Boolean = runCatching {
     val base = fileFor(ctx, name)
     AtomicFile(base).delete()
+    // A deleted or renamed profile's unsaved changes go with it; the open profile keeps its own
+    // working state in memory and writes a new draft under its current name on the next pause.
+    deleteUnsavedProfileDraft(ctx, name)
     listOf(base, File(base.path + ".bak"), File(base.path + ".new")).none(File::exists)
 }.onFailure { Log.e(TAG, "delete $name failed", it) }.getOrDefault(false)
 

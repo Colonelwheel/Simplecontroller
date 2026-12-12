@@ -46,6 +46,13 @@ import com.example.simplecontroller.io.decodeProfileTransferDocument
 import com.example.simplecontroller.io.deleteControllerProfile
 import com.example.simplecontroller.io.deepCopyControls
 import com.example.simplecontroller.io.encodeControllerProfilesBackup
+import com.example.simplecontroller.io.encodeControllerProfile
+import com.example.simplecontroller.io.chooseStartupProfile
+import com.example.simplecontroller.io.deleteUnsavedProfileDraft
+import com.example.simplecontroller.io.readUnsavedProfileDraft
+import com.example.simplecontroller.io.saveUnsavedProfileDraft
+import com.example.simplecontroller.io.suggestedProfileSaveName
+import com.example.simplecontroller.io.UNTITLED_PROFILE_NAME
 import com.example.simplecontroller.io.importControllerProfilesBackup
 import com.example.simplecontroller.io.listLayouts
 import com.example.simplecontroller.io.readControllerProfileTransferText
@@ -181,7 +188,14 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
     private lateinit var pageSession: ControllerPageSession
     private var displayedPageId: String = ""
     private var editingPageId: String = ""
+    // Blocks writing unsaved-changes drafts while a fallback screen stands in for an unreadable profile.
     private var profileAutosaveBlocked = false
+    // The saved profile only changes through an explicit Save. These track what "saved" looks like:
+    // the encoded profile as last loaded or saved, refreshed once after the first render of a newly
+    // loaded profile so the app's own geometry capture never counts as a change. Null means the
+    // open profile has no saved version yet (for example restored unsaved work for a new profile).
+    private var savedProfileBaseline: String? = null
+    private var refreshBaselineAfterRender = false
     private var transitionGestureConsumed = false
     private val floatingControls: FloatingControlsController by lazy {
         FloatingControlsController(
@@ -241,7 +255,6 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
         controllerProfile.page(displayedPageId)!!.floatingZones.map { it.id to it.name.ifBlank { "Floating control" } } +
             controls.map { it.id to it.name.ifBlank { it.id } }
     fun editFloatingControlOptions(control: Control) = floatingEditor.editControlOptions(control)
-    fun preserveSavedProfileDuringFloatingConversion() { profileAutosaveBlocked = true }
     fun restoreFloatingGeometry(zone: FloatingZone) {
         syncDisplayedPageIntoProfile()
         controllerProfile = controllerProfile.copy(pages = controllerProfile.pages.map { page ->
@@ -326,10 +339,13 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
         NetworkClient.setPlayerRole(playerRole)
 
         // 4. Load the complete profile. Old top-level control arrays are wrapped in memory as Base.
+        // Unsaved changes from the last time the app left the screen come back from their draft;
+        // the saved file itself is only the comparison point until the user saves.
         val storedProfile = readControllerProfile(this, layoutName)
         val loadedProfile = (storedProfile as? StoredControllerProfileResult.Loaded)?.result
-        profileAutosaveBlocked = storedProfile is StoredControllerProfileResult.Error
-        controllerProfile = loadedProfile?.profile ?: run {
+        val startup = chooseStartupProfile(storedProfile, readUnsavedProfileDraft(this, layoutName))
+        profileAutosaveBlocked = startup.blockDraftWrites
+        controllerProfile = startup.profile ?: run {
             val baseId = stableLegacyBasePageId(layoutName)
             ControllerProfile(
                 homePageId = baseId,
@@ -360,18 +376,31 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
         }.apply { setCallback(this@MainActivity) }
 
         // If this is a first run (or the file was missing) seed it with the default template
-        if (loadedProfile == null ||
-            (loadedProfile.migratedFromSinglePage && controls.isEmpty())
+        if (!startup.restoredDraft && (loadedProfile == null ||
+            (loadedProfile.migratedFromSinglePage && controls.isEmpty()))
         ) {
             controls += layoutManager.defaultLayout()
             syncDisplayedPageIntoProfile()
+        }
+        if (startup.restoredDraft) {
+            savedProfileBaseline = startup.savedProfile?.let(::encodeControllerProfile)
+            refreshBaselineAfterRender = false
+        } else {
+            resetUnsavedChangesBaseline()
         }
 
         // 6. Build the UI & observers
         setupUI()
         observeConnectionStatus()
 
-        if (loadedProfile?.warnings?.isNotEmpty() == true) {
+        if (startup.restoredDraft) {
+            Toast.makeText(
+                this,
+                "Your unsaved changes to \"$layoutName\" are back. Save to keep them; " +
+                    "the saved profile is unchanged until you do.",
+                Toast.LENGTH_LONG
+            ).show()
+        } else if (loadedProfile?.warnings?.isNotEmpty() == true) {
             Toast.makeText(
                 this,
                 loadedProfile.warnings.take(3).joinToString("\n"),
@@ -465,9 +494,8 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
             renderPage(controllerProfile.homePageId, safeToDetach = true)
         } else pageSession.resetToHome()
         syncDisplayedPageIntoProfile()
-        if (!profileAutosaveBlocked) {
-            saveControllerProfile(this, layoutName, controllerProfile)
-        }
+        // Keep unsaved work safe if Android closes the app, without touching the saved profile.
+        persistUnsavedChanges()
     }
 
     override fun onResume() {
@@ -565,7 +593,9 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
             val available = canvas.width - canvas.paddingLeft - canvas.paddingRight
             val leftTools = maxOf(switchSnap.right, switchHold.right, switchTurbo.right, switchSwipe.right)
             val sideSpace = maxOf(leftTools - canvas.paddingLeft + dp(8), btnEdit.width + dp(24))
-            connectionStatusText.maxWidth = minOf(dp(160), (available - 2 * sideSpace).coerceAtLeast(dp(56)))
+            val badgeMaxWidth = minOf(dp(160), (available - 2 * sideSpace).coerceAtLeast(dp(56)))
+            // Setting maxWidth always requests a layout, which would rerun this listener every frame.
+            if (connectionStatusText.maxWidth != badgeMaxWidth) connectionStatusText.maxWidth = badgeMaxWidth
         }
 
         /* --- Connection button ------------------------------------------ */
@@ -1155,8 +1185,24 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
      * Called when a layout is saved
      */
     override fun onLayoutSaved(layoutName: String) {
+        val previousName = this.layoutName
         this.layoutName = layoutName
         profileAutosaveBlocked = false
+        // The working profile was just written by controllerProfileForSave(): it is now the saved
+        // state. Under Save as, the previous profile keeps its last saved version, so its unsaved
+        // changes (now in the new profile) are dropped rather than restored later.
+        savedProfileBaseline = encodeControllerProfile(controllerProfile)
+        refreshBaselineAfterRender = false
+        deleteUnsavedProfileDraft(this, layoutName)
+        if (!previousName.equals(layoutName, ignoreCase = true)) {
+            deleteUnsavedProfileDraft(this, previousName)
+        }
+    }
+
+    override fun onActiveProfileRenamed(newName: String) {
+        // Only the saved file moved. The working profile and its saved baseline are unchanged, and
+        // any unsaved changes are written under the new name the next time the app leaves the screen.
+        layoutName = newName
     }
 
     override fun controllerProfileForSave(): ControllerProfile {
@@ -1166,6 +1212,85 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
 
     override fun activeLayoutName(): String = layoutName
 
+    override fun openProfileIsUnreadable(): Boolean = profileAutosaveBlocked
+
+    override fun hasUnsavedChanges(): Boolean =
+        encodeControllerProfile(controllerProfileForSave()) != savedProfileBaseline
+
+    override fun runAfterUnsavedChangesHandled(action: () -> Unit) {
+        if (!hasUnsavedChanges()) {
+            // Clean: any draft left from an earlier pause is out of date.
+            deleteUnsavedProfileDraft(this, layoutName)
+            action()
+            return
+        }
+        val name = layoutName
+        // A new profile, or a fallback for an unreadable one, must be named rather than saved over.
+        val neverSaved = suggestedProfileSaveName(name).isEmpty() || profileAutosaveBlocked
+        AlertDialog.Builder(this)
+            .setTitle("Unsaved changes")
+            .setMessage(
+                if (profileAutosaveBlocked) {
+                    "\"$name\" couldn't be read, so these changes can only be saved under a new name. " +
+                        "Save them as a new profile first, or discard them?"
+                } else if (neverSaved) {
+                    "This new profile hasn't been saved. Save it first, or discard it?"
+                } else {
+                    "\"$name\" has changes you haven't saved. Save them to \"$name\" first, " +
+                        "or discard them and keep \"$name\" as it was last saved?"
+                }
+            )
+            .setPositiveButton(if (neverSaved) "Save as…" else "Save") { _, _ ->
+                if (neverSaved) {
+                    // Naming the profile is its own step; the user picks again afterward.
+                    layoutManager.showSaveDialog()
+                } else if (saveControllerProfile(this, name, controllerProfileForSave()).isSuccess) {
+                    onLayoutSaved(name)
+                    Toast.makeText(this, "Saved \"$name\"", Toast.LENGTH_SHORT).show()
+                    action()
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Could not save \"$name\"; nothing else was changed.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            .setNeutralButton("Discard") { _, _ ->
+                deleteUnsavedProfileDraft(this, name)
+                action()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Write unsaved changes to the open profile's draft, or remove a draft that is out of date. */
+    private fun persistUnsavedChanges() {
+        if (profileAutosaveBlocked || !::controllerProfile.isInitialized) return
+        val working = encodeControllerProfile(controllerProfileForSave())
+        if (working == savedProfileBaseline) {
+            deleteUnsavedProfileDraft(this, layoutName)
+        } else {
+            saveUnsavedProfileDraft(this, layoutName, working)
+        }
+    }
+
+    /**
+     * Treat the working profile as the saved state: right after a profile is loaded or created.
+     * The baseline is refreshed after the first render, which only re-captures geometry.
+     */
+    private fun resetUnsavedChangesBaseline() {
+        savedProfileBaseline = encodeControllerProfile(controllerProfile)
+        refreshBaselineAfterRender = true
+        canvas.post { refreshBaselineIfPending() }
+    }
+
+    private fun refreshBaselineIfPending() {
+        if (!refreshBaselineAfterRender || orientationRenderPending) return
+        refreshBaselineAfterRender = false
+        savedProfileBaseline = encodeControllerProfile(controllerProfileForSave())
+    }
+
     override fun onControllerProfileLoaded(
         layoutName: String,
         result: ControllerProfileLoadResult
@@ -1173,6 +1298,9 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
         releaseOutputs(showFeedback = false)
         profileAutosaveBlocked = false
         installProfile(layoutName, result.profile)
+        // Loading shows the saved version; an old draft for this name is out of date.
+        deleteUnsavedProfileDraft(this, layoutName)
+        resetUnsavedChangesBaseline()
         if (result.warnings.isNotEmpty()) {
             Toast.makeText(
                 this,
@@ -1188,12 +1316,14 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
         profileAutosaveBlocked = false
         val baseId = newPageId()
         installProfile(
-            "untitled",
+            UNTITLED_PROFILE_NAME,
             ControllerProfile(
                 homePageId = baseId,
                 pages = listOf(ControllerPage(baseId, "Base", emptyList()))
             )
         )
+        deleteUnsavedProfileDraft(this, UNTITLED_PROFILE_NAME)
+        resetUnsavedChangesBaseline()
         Toast.makeText(this, "New blank profile created", Toast.LENGTH_SHORT).show()
         return true
     }
@@ -1252,7 +1382,18 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
 
     override fun onAllProfilesExportRequested(): Boolean {
         val activeName = layoutName
-        val activeProfile = controllerProfileForSave()
+        // Like single-profile export, the backup holds saved profiles. The open profile's working
+        // copy stands in only when it has no readable saved file (for example a new unsaved profile).
+        val savedActive = (readControllerProfile(this, activeName) as? StoredControllerProfileResult.Loaded)
+            ?.result?.profile
+        if (savedActive != null && hasUnsavedChanges()) {
+            Toast.makeText(
+                this,
+                "The export uses the saved version of \"$activeName\". Your unsaved changes aren't included; Save first to include them.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        val activeProfile = savedActive ?: controllerProfileForSave()
         lifecycleScope.launch {
             val staged = withContext(Dispatchers.IO) {
                 createControllerProfilesBackup(
@@ -1433,44 +1574,47 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
                     return@setOnClickListener
                 }
 
-                importButton.isEnabled = false
-                lifecycleScope.launch {
-                    val verified = withContext(Dispatchers.IO) {
-                        if (listLayouts(this@MainActivity).any {
-                                it.equals(requestedName, ignoreCase = true)
-                            }
-                        ) return@withContext null
+                // Loading the import replaces the open profile: settle its unsaved changes first.
+                runAfterUnsavedChangesHandled {
+                    importButton.isEnabled = false
+                    lifecycleScope.launch {
+                        val verified = withContext(Dispatchers.IO) {
+                            if (listLayouts(this@MainActivity).any {
+                                    it.equals(requestedName, ignoreCase = true)
+                                }
+                            ) return@withContext null
 
-                        val saved = saveControllerProfile(
-                            this@MainActivity,
-                            requestedName,
-                            imported.result.profile
-                        )
-                        if (saved.isFailure) return@withContext null
-                        val reloaded = (readControllerProfile(
-                            this@MainActivity,
-                            requestedName
-                        ) as? StoredControllerProfileResult.Loaded)?.result
-                        reloaded?.takeIf { it.profile == imported.result.profile } ?: run {
-                            deleteControllerProfile(this@MainActivity, requestedName)
-                            null
+                            val saved = saveControllerProfile(
+                                this@MainActivity,
+                                requestedName,
+                                imported.result.profile
+                            )
+                            if (saved.isFailure) return@withContext null
+                            val reloaded = (readControllerProfile(
+                                this@MainActivity,
+                                requestedName
+                            ) as? StoredControllerProfileResult.Loaded)?.result
+                            reloaded?.takeIf { it.profile == imported.result.profile } ?: run {
+                                deleteControllerProfile(this@MainActivity, requestedName)
+                                null
+                            }
                         }
-                    }
-                    importButton.isEnabled = true
-                    if (verified == null) {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "The imported profile could not be saved and verified; the current profile is unchanged.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    } else {
-                        dialog.dismiss()
-                        onControllerProfileLoaded(requestedName, verified)
-                        Toast.makeText(
-                            this@MainActivity,
-                            "Imported \"$requestedName\" with ${verified.profile.pages.size} pages",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        importButton.isEnabled = true
+                        if (verified == null) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "The imported profile could not be saved and verified; the current profile is unchanged.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            dialog.dismiss()
+                            onControllerProfileLoaded(requestedName, verified)
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Imported \"$requestedName\" with ${verified.profile.pages.size} pages",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 }
             }
@@ -1814,6 +1958,8 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
             orientationRenderPending = false
             if (::btnEditOrientation.isInitialized) btnEditOrientation.isEnabled = true
             updateOrientationButtonLabels()
+            // A newly loaded profile's first render only captures geometry; it isn't a change.
+            if (refreshBaselineAfterRender) canvas.post { refreshBaselineIfPending() }
         }
 
         if (waitForNextLayout || !canvas.isLaidOut || canvas.isLayoutRequested ||
@@ -2310,10 +2456,10 @@ class MainActivity : AppCompatActivity(), LayoutManager.LayoutCallback {
             val wizard = TouchAimCalibrationWizard(this, view, view.model, existingProfile) { applied ->
                 activeTouchAimCalibration = null
                 if (applied) {
+                    // Calibration is an unsaved change like any other edit: keep it safe in the
+                    // draft now, and let Save decide whether it reaches the saved profile.
                     syncDisplayedPageIntoProfile()
-                    if (!profileAutosaveBlocked) {
-                        saveControllerProfile(this, layoutName, controllerProfile)
-                    }
+                    persistUnsavedChanges()
                 }
             }
             activeTouchAimCalibration = wizard

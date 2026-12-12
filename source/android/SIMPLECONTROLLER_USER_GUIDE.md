@@ -95,7 +95,15 @@ A saved **profile** is the complete controller setup. Older versions called thes
 7. Set its label, payload, colors, and behavior.
 8. Tap **Save** to name or update the layout, then **Done** to return to play mode.
 
-Tap **Load** to switch layouts. Long-press a saved layout to rename, duplicate, or delete it. The app normally saves the current layout when it pauses, but pressing **Save** yourself is the safest habit after meaningful changes.
+A saved profile changes only when you tap **Save**. The Save box starts with the open profile's
+name: tap **Save** to save over it, or type a new name to save your changes as a new profile and
+leave the original as it was last saved. The app asks before replacing a different saved profile.
+Until you save, changes are kept in a separate unsaved copy: leaving the app or Android closing it
+doesn't lose them or change the saved profile, and they come back when the app reopens.
+
+Tap **Load** to switch layouts. With unsaved changes, Load, **New Layout** and **Import and load**
+first ask **Save**, **Discard** (keep the profile as last saved) or **Cancel**. Long-press a saved
+layout to rename, duplicate, export, or delete it; these use its saved version, never unsaved changes.
 
 ### Portrait and Landscape without rotating the phone
 

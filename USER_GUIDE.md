@@ -48,11 +48,13 @@ The app calls a complete saved controller a **profile** or **layout**. It can co
 3. Tap **+** and choose a control. A new control opens its properties automatically.
 4. Give it a recognizable label, set its payload, and adjust its size and behavior.
 5. Drag controls to move them. Long-press an existing control in Edit mode to reopen its properties.
-6. Tap **Save** and choose a name, then **Done** to play.
+6. Tap **Save**, then **Done** to play.
 
 Use large targets and put frequently used actions near your easiest resting position. Build and test one control at a time. Keep a reachable Button with payload `RELEASE_ALL` in every playing layout.
 
-**Load** switches saved profiles. Long-press a saved profile for Rename, Duplicate, Export, or Delete. Save under a new name when you want to preserve your previous setup. Although the app normally saves the working profile when it pauses, explicitly Save after meaningful edits.
+**Saving.** A saved profile changes only when you tap **Save**. The Save box starts with the open profile's name: tap **Save** to save over it, or type a new name to save your changes as a new profile, leaving the original as it was last saved. If the new name belongs to another saved profile, the app asks before replacing it. Until you save, your changes are kept separately: leaving the app, the screen turning off, or Android closing the app doesn't lose them or change the saved profile, and they come back the next time the app opens. A finished TouchAim calibration is an unsaved change like any other.
+
+**Load** switches saved profiles. If the open profile has unsaved changes, Load, **New Layout** and **Import and load** first ask: **Save** (save them to the open profile, then continue), **Discard** (drop them; the profile stays as last saved), or **Cancel**. To go back to the saved version of the open profile, Load it and choose Discard. Long-press a saved profile for Rename, Duplicate, Export, or Delete. These use the saved version; the open profile's unsaved changes aren't copied, and renaming the open profile keeps them unsaved under its new name. Rename and Duplicate ask before replacing another saved profile, and can't replace the open one.
 
 ### Pages and orientation
 
@@ -66,7 +68,7 @@ Use **Edit in Landscape / Edit in Portrait** to edit without physically rotating
 
 To export one saved profile, choose **Edit → Load**, long-press its name, then **Export to file**. Choose a location outside the app and wait for **Export verified**.
 
-For a complete backup, choose **Edit → Load → Export all profiles** and wait for **All-profile export verified**. This includes saved controller profiles and pages, TouchAim calibration/manual profiles, Button Aim and stick profiles, boost profiles, and full floating-ring presets. Network, player, transport, and theme preferences are separate and are not included.
+For a complete backup, choose **Edit → Load → Export all profiles** and wait for **All-profile export verified**. Exports hold saved versions, so Save first if you want the open profile's unsaved changes included (a never-saved open profile is included as it is). This includes saved controller profiles and pages, TouchAim calibration/manual profiles, Button Aim and stick profiles, boost profiles, and full floating-ring presets. Network, player, transport, and theme preferences are separate and are not included.
 
 Use **Load → Import profile file** to select a `.simplecontroller-profile.json` or `.simplecontroller-profiles-backup.json` file. A single-profile import offers a unique name and **Import and load**. A full backup offers **Import all**, adds independent copies with unique names, and keeps the currently loaded profile in place. Older single-page layout JSON can also be imported.
 
@@ -192,7 +194,7 @@ In Play, touch unused space inside the invisible activation zone. Existing visib
 
 The revealed instance remains after lift. Use its **Finish** target, or hold **Edit** in Play to choose it from the Finish list. Finish ends that instance's owned actions and timers and hides it without deleting its saved configuration. Other instances can remain active. Release All is the broader cleanup action.
 
-To convert existing Buttons, choose **+ → Floating Button / group from selection**, draw a rectangle, and lift. Adjust the preview checkboxes and configure an initial Button or Reveal only. Android Back cancels selection even before drawing. Conversion offers Save a copy to preserve the previous saved profile. Ungroup restores original member positions while retaining their latest behavior settings.
+To convert existing Buttons, choose **+ → Floating Button / group from selection**, draw a rectangle, and lift. Adjust the preview checkboxes and configure an initial Button or Reveal only. Android Back cancels selection even before drawing. Conversion is an unsaved change like any other; it offers Save a copy so you can keep both the converted and the previous saved profile. Ungroup restores original member positions while retaining their latest behavior settings.
 
 To reuse a complete ring, open its zone settings and **Save full ring / activation zone preset**. In another profile choose **+ → Floating ring → Saved Presets → Add a new ring to this profile**. Review and Save the zone, then save the controller profile. Full presets include both saved orientation rectangles and ring configuration; grouped Buttons are excluded. Boost-only profiles are narrower and preserve the target's movement and aiming feel.
 

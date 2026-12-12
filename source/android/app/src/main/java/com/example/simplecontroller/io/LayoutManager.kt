@@ -41,6 +41,14 @@ class LayoutManager(
             result: ControllerProfileLoadResult
         ): Boolean = false
         fun onNewControllerProfileRequested(): Boolean = false
+        /** True when the open profile differs from its saved version. */
+        fun hasUnsavedChanges(): Boolean = false
+        /** Ask Save / Discard / Cancel first when the open profile has unsaved changes. */
+        fun runAfterUnsavedChangesHandled(action: () -> Unit) = action()
+        /** The open profile's saved file was renamed; its unsaved changes stay unsaved. */
+        fun onActiveProfileRenamed(newName: String) = onLayoutSaved(newName)
+        /** True while a blank fallback stands in for a saved profile this app version can't read. */
+        fun openProfileIsUnreadable(): Boolean = false
         fun onExternalProfileImportRequested(): Boolean = false
         fun onExternalProfileExportRequested(
             profileName: String,
@@ -138,24 +146,71 @@ class LayoutManager(
      * Show the save layout dialog
      */
     fun showSaveDialog() {
-        val input = EditText(context).apply { hint = "layout name" }
+        // An unreadable saved profile (for example one from a newer app version) is never offered
+        // as the save name, and writing over it asks first like any other existing profile.
+        val activeName = callback?.activeLayoutName()
+            ?.takeUnless { callback?.openProfileIsUnreadable() == true }
+        val suggested = suggestedProfileSaveName(activeName)
+        val input = EditText(context).apply {
+            hint = "profile name"
+            setSingleLine()
+            setText(suggested)
+            selectAll()
+        }
         AlertDialog.Builder(context)
-            .setTitle("Save layout as…")
+            .setTitle("Save profile")
+            .setMessage(
+                if (suggested.isEmpty()) {
+                    "Name this profile."
+                } else {
+                    "Tap Save to save over \"$suggested\". To keep \"$suggested\" as it is, " +
+                        "type a new name: your changes are saved as a new profile instead."
+                }
+            )
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
                 val name = input.text.toString().trim()
-                if (name.isNotEmpty()) {
-                    val result = callback?.controllerProfileForSave()?.let {
-                        saveControllerProfile(context, name, it)
-                    } ?: saveControls(context, name, controls)
-                    if (result.isSuccess) {
-                        toast("Saved as \"$name\"")
-                        callback?.onLayoutSaved(name)
-                    } else {
-                        toast("Failed to save \"$name\"")
-                    }
+                if (name.isEmpty()) return@setPositiveButton
+                if (profileSaveReplacesAnotherProfile(name, activeName, listLayouts(context))) {
+                    confirmReplaceProfile(name) { saveWorkingProfileAs(name) }
+                } else {
+                    saveWorkingProfileAs(name)
                 }
             }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun saveWorkingProfileAs(name: String) {
+        val result = callback?.controllerProfileForSave()?.let {
+            saveControllerProfile(context, name, it)
+        } ?: saveControls(context, name, controls)
+        if (result.isSuccess) {
+            toast("Saved as \"$name\"")
+            callback?.onLayoutSaved(name)
+        } else {
+            toast("Failed to save \"$name\"")
+        }
+    }
+
+    /**
+     * Rename and Duplicate never write over the open profile's saved file from another profile;
+     * like Delete, that needs another profile loaded first.
+     */
+    private fun replacesOpenProfile(targetName: String, sourceName: String): Boolean {
+        val active = callback?.activeLayoutName() ?: return false
+        return targetName.equals(active, ignoreCase = true) &&
+            !sourceName.equals(active, ignoreCase = true)
+    }
+
+    /** Writing to an existing name other than the open profile replaces that profile: ask first. */
+    private fun confirmReplaceProfile(name: String, onReplace: () -> Unit) {
+        AlertDialog.Builder(context)
+            .setTitle("Replace \"$name\"?")
+            .setMessage(
+                "A saved profile named \"$name\" already exists. Replacing it can't be undone."
+            )
+            .setPositiveButton("Replace") { _, _ -> onReplace() }
             .setNegativeButton("Cancel", null)
             .show()
     }
@@ -175,36 +230,17 @@ class LayoutManager(
             .setItems(displayNames.toTypedArray()) { _, i ->
                 if (i == 0) {
                     // "New Layout" option - create blank layout
-                    if (callback?.onNewControllerProfileRequested() != true) createNewLayout()
+                    callback?.runAfterUnsavedChangesHandled {
+                        if (callback?.onNewControllerProfileRequested() != true) createNewLayout()
+                    } ?: createNewLayout()
                 } else if (i == 1) {
                     showBulkDeleteDialog {
                         showLoadDialog()
                     }
                 } else {
-                    // Regular saved layout
+                    // Regular saved layout. Leaving unsaved changes asks Save / Discard / Cancel.
                     val sel = savedNames[i - 2]
-                    when (val stored = readControllerProfile(context, sel)) {
-                        is StoredControllerProfileResult.Loaded -> {
-                            val result = stored.result
-                            if (callback?.onControllerProfileLoaded(sel, result) == true) {
-                                toast("Loaded \"$sel\"")
-                            } else {
-                                val profile = result.profile
-                                val loadedControls = profile.pages
-                                    .firstOrNull { it.id == profile.homePageId }?.controls
-                                    ?: profile.pages.firstOrNull()?.controls.orEmpty()
-                                callback?.clearControlViews()
-                                controls.clear()
-                                controls.addAll(loadedControls)
-                                spawnControlViews()
-                                callback?.onLayoutLoaded(sel)
-                                toast("Loaded \"$sel\"")
-                            }
-                        }
-                        StoredControllerProfileResult.NotFound -> toast("\"$sel\" no longer exists")
-                        is StoredControllerProfileResult.Error ->
-                            toast("Failed to load \"$sel\"; its file was not changed")
-                    }
+                    callback?.runAfterUnsavedChangesHandled { loadSavedLayout(sel) } ?: loadSavedLayout(sel)
                 }
             }
             .setNeutralButton("Import profile file") { _, _ ->
@@ -238,6 +274,31 @@ class LayoutManager(
         }
 
         dialog.show()
+    }
+
+    private fun loadSavedLayout(sel: String) {
+        when (val stored = readControllerProfile(context, sel)) {
+            is StoredControllerProfileResult.Loaded -> {
+                val result = stored.result
+                if (callback?.onControllerProfileLoaded(sel, result) == true) {
+                    toast("Loaded \"$sel\"")
+                } else {
+                    val profile = result.profile
+                    val loadedControls = profile.pages
+                        .firstOrNull { it.id == profile.homePageId }?.controls
+                        ?: profile.pages.firstOrNull()?.controls.orEmpty()
+                    callback?.clearControlViews()
+                    controls.clear()
+                    controls.addAll(loadedControls)
+                    spawnControlViews()
+                    callback?.onLayoutLoaded(sel)
+                    toast("Loaded \"$sel\"")
+                }
+            }
+            StoredControllerProfileResult.NotFound -> toast("\"$sel\" no longer exists")
+            is StoredControllerProfileResult.Error ->
+                toast("Failed to load \"$sel\"; its file was not changed")
+        }
     }
 
     private fun showBulkDeleteDialog(onComplete: () -> Unit) {
@@ -401,19 +462,29 @@ class LayoutManager(
             .show()
     }
 
-    private fun exportLayout(layoutName: String) {
-        val isActive = callback?.activeLayoutName()
-            ?.equals(layoutName, ignoreCase = true) == true
-        val profile = if (isActive) {
-            callback?.controllerProfileForSave()
-        } else {
-            (readControllerProfile(context, layoutName) as? StoredControllerProfileResult.Loaded)
-                ?.result?.profile
+    /** Export, Duplicate and Rename copy the saved file, never the open profile's unsaved changes. */
+    private fun savedProfile(layoutName: String): ControllerProfile? =
+        (readControllerProfile(context, layoutName) as? StoredControllerProfileResult.Loaded)
+            ?.result?.profile
+
+    private fun noteSavedVersionUsed(layoutName: String, action: String) {
+        val isActive = callback?.activeLayoutName()?.equals(layoutName, ignoreCase = true) == true
+        if (isActive && callback?.hasUnsavedChanges() == true) {
+            Toast.makeText(
+                context,
+                "$action the saved version of \"$layoutName\". Your unsaved changes aren't included; Save first to include them.",
+                Toast.LENGTH_LONG
+            ).show()
         }
+    }
+
+    private fun exportLayout(layoutName: String) {
+        val profile = savedProfile(layoutName)
         if (profile == null) {
             toast("Could not read \"$layoutName\"; its file was not changed")
             return
         }
+        noteSavedVersionUsed(layoutName, "Exporting")
         if (callback?.onExternalProfileExportRequested(layoutName, profile) != true) {
             toast("Profile-file export is unavailable")
         }
@@ -434,26 +505,29 @@ class LayoutManager(
             .setPositiveButton("Rename") { _, _ ->
                 val newName = input.text.toString().trim()
                 if (newName.isNotEmpty() && !newName.equals(oldName, ignoreCase = true)) {
-                    // Load the layout data
-                    val isActive = callback?.activeLayoutName()
-                        ?.equals(oldName, ignoreCase = true) == true
-                    val layoutData = if (isActive) {
-                        callback?.controllerProfileForSave()
-                    } else {
-                        (readControllerProfile(context, oldName) as? StoredControllerProfileResult.Loaded)
-                            ?.result?.profile
+                    val rename = {
+                        val isActive = callback?.activeLayoutName()
+                            ?.equals(oldName, ignoreCase = true) == true
+                        // The saved file moves to the new name. The open profile's unsaved
+                        // changes stay unsaved and follow it under the new name.
+                        savedProfile(oldName)?.let {
+                            if (saveControllerProfile(context, newName, it).isSuccess) {
+                                // Delete old file only after the replacement is safely written.
+                                if (deleteControllerProfile(context, oldName)) {
+                                    if (isActive) callback?.onActiveProfileRenamed(newName)
+                                    toast("Renamed \"$oldName\" to \"$newName\"")
+                                    onComplete()
+                                } else toast("Saved \"$newName\", but could not delete \"$oldName\"")
+                            } else toast("Failed to rename layout")
+                        } ?: toast("Failed to rename layout")
                     }
-                    layoutData?.let {
-                        // Save with new name
-                        if (saveControllerProfile(context, newName, it).isSuccess) {
-                            // Delete old file only after the replacement is safely written.
-                            if (deleteControllerProfile(context, oldName)) {
-                                if (isActive) callback?.onLayoutSaved(newName)
-                                toast("Renamed \"$oldName\" to \"$newName\"")
-                                onComplete()
-                            } else toast("Saved \"$newName\", but could not delete \"$oldName\"")
-                        } else toast("Failed to rename layout")
-                    } ?: toast("Failed to rename layout")
+                    if (replacesOpenProfile(newName, oldName)) {
+                        toast("\"$newName\" is open. Load another profile before replacing it.")
+                    } else if (profileSaveReplacesAnotherProfile(newName, oldName, listLayouts(context))) {
+                        confirmReplaceProfile(newName) { rename() }
+                    } else {
+                        rename()
+                    }
                 } else if (newName.equals(oldName, ignoreCase = true)) {
                     onComplete() // No change needed
                 } else {
@@ -479,22 +553,22 @@ class LayoutManager(
             .setPositiveButton("Duplicate") { _, _ ->
                 val newName = input.text.toString().trim()
                 if (newName.isNotEmpty()) {
-                    // Load the layout data
-                    val isActive = callback?.activeLayoutName()
-                        ?.equals(layoutName, ignoreCase = true) == true
-                    val layoutData = if (isActive) {
-                        callback?.controllerProfileForSave()
-                    } else {
-                        (readControllerProfile(context, layoutName) as? StoredControllerProfileResult.Loaded)
-                            ?.result?.profile
+                    val duplicate = {
+                        savedProfile(layoutName)?.let {
+                            if (saveControllerProfile(context, newName, it).isSuccess) {
+                                noteSavedVersionUsed(layoutName, "Duplicated")
+                                toast("Duplicated \"$layoutName\" as \"$newName\"")
+                                onComplete()
+                            } else toast("Failed to duplicate layout")
+                        } ?: toast("Failed to duplicate layout")
                     }
-                    layoutData?.let {
-                        // Save with new name
-                        if (saveControllerProfile(context, newName, it).isSuccess) {
-                            toast("Duplicated \"$layoutName\" as \"$newName\"")
-                            onComplete()
-                        } else toast("Failed to duplicate layout")
-                    } ?: toast("Failed to duplicate layout")
+                    if (replacesOpenProfile(newName, layoutName)) {
+                        toast("\"$newName\" is open. Load another profile before replacing it.")
+                    } else if (profileSaveReplacesAnotherProfile(newName, layoutName, listLayouts(context))) {
+                        confirmReplaceProfile(newName) { duplicate() }
+                    } else {
+                        duplicate()
+                    }
                 } else {
                     toast("Invalid name")
                 }

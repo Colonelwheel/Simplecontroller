@@ -78,9 +78,14 @@ switch, when the app creates a proportional fitted copy and clamps it within the
 Whole-profile import preserves those IDs exactly. It must not use the single-page import path that
 regenerates IDs, because doing so would break cross-page navigation.
 
+Exports copy saved files. The open profile's unsaved-changes draft (`unsaved_layout_<name>.json`,
+the same profile encoding) is never exported, duplicated or renamed into another profile; the user
+is told to Save first when the open profile has unsaved changes.
+
 The separate all-profile backup contains:
 
-- every saved controller profile and all of its pages;
+- every saved controller profile and all of its pages, in their saved versions (the open profile's
+  working copy stands in only when it has no readable saved file);
 - saved TouchAim calibration profiles, including their intrinsic device/control metadata;
 - saved manual TouchAim profiles;
 - saved Button Aim profiles;
