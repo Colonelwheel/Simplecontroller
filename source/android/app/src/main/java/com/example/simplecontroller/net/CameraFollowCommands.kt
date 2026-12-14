@@ -25,3 +25,7 @@ internal fun orderedStickCommand(
 
 internal fun cameraFollowStrengthCommand(session: String, sequence: Long, percent: Float): String =
     "CAMERA_FOLLOW_STRENGTH:$session:$sequence:${"%.2f".format(Locale.US, cameraFollowStrengthPercent(percent))}"
+
+/** Where the receiver sends generated follow; older receivers ignore this command. */
+internal fun cameraFollowOutputCommand(session: String, sequence: Long, gameMouse: Boolean): String =
+    "CAMERA_FOLLOW_OUTPUT:$session:$sequence:${if (gameMouse) "GAME_MOUSE" else "RIGHT_STICK"}"

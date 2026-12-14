@@ -27,6 +27,10 @@ class CameraFollowCommandsTest {
         assertTrue(isCameraFollowPayload("camera_follow:1"))
         assertFalse(isCameraFollowPayload("CAMERA_FOLLOW:125"))
     }
+    @Test fun output_isSeparateCommandWithOrderedIdentity() {
+        assertEquals("CAMERA_FOLLOW_OUTPUT:abc:21:GAME_MOUSE", cameraFollowOutputCommand("abc", 21, true))
+        assertEquals("CAMERA_FOLLOW_OUTPUT:abc:22:RIGHT_STICK", cameraFollowOutputCommand("abc", 22, false))
+    }
     @Test fun strength_boundsAndNonfiniteInputAreSafe() {
         assertEquals(0f, cameraFollowStrengthPercent(-1f))
         assertEquals(200f, cameraFollowStrengthPercent(300f))

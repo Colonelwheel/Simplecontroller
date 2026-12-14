@@ -152,6 +152,7 @@ class ControlViewHelper(
                 override fun onForceRelease(command: String) = parentView.sendOwnedCommand(command, slot, forceRelease = true)
 
                 override fun onCameraFollow(command: String) {
+                    UdpClient.setCameraFollowGameMouse(model.cameraFollowGameMouse)
                     UdpClient.setCameraFollowStrength(model.cameraFollowStrengthPercent)
                     val enabled = when (command) {
                         "CAMERA_FOLLOW:1" -> true.also(UdpClient::setCameraFollowEnabled)
@@ -326,6 +327,7 @@ class ControlViewHelper(
             // intentionally handled only once until this physical press is released.
             if (cameraFollowHandledForPress) return
             cameraFollowHandledForPress = true
+            UdpClient.setCameraFollowGameMouse(model.cameraFollowGameMouse)
             UdpClient.setCameraFollowStrength(model.cameraFollowStrengthPercent)
             val enabled = when (upperCommand) {
                 "CAMERA_FOLLOW:1" -> true.also { UdpClient.setCameraFollowEnabled(it) }

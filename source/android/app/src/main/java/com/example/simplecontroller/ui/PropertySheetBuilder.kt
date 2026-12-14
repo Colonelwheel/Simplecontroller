@@ -100,6 +100,7 @@ class PropertySheetBuilder(
         val payloadField: AutoCompleteTextView,
         val excludeFromCameraFollow: CheckBox,
         val cameraFollowStrength: EditText?,
+        val cameraFollowGameMouse: CheckBox?,
         val touchAim: TouchAimComponents?,
         val buttonAim: ButtonAimComponents?,
         val buttonDirectional: ButtonDirectionalComponents?,
@@ -466,6 +467,7 @@ class PropertySheetBuilder(
         val earlyButtonPayload = if (model.type == ControlType.BUTTON) {
             addPayloadControl(container)
         } else null
+        var cameraFollowGameMouse: CheckBox? = null
         val cameraFollowStrength = earlyButtonPayload?.let { payload ->
             val strengthOptions = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             container.addView(strengthOptions)
@@ -475,6 +477,11 @@ class PropertySheetBuilder(
             val field = addTextField(
                 strengthOptions, model.cameraFollowStrengthPercent.toString(), "100",
                 InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            )
+            cameraFollowGameMouse = addCheckBox(
+                strengthOptions,
+                "Turn with Game Mouse instead of the right stick (for games that ignore the virtual right stick)",
+                model.cameraFollowGameMouse
             )
             val updateVisibility = {
                 strengthOptions.visibility = if (isCameraFollowPayload(payload.text.toString()) &&
@@ -785,7 +792,7 @@ class PropertySheetBuilder(
             holdToggle, macroMode, autoTapEnabled, autoTapIntervalMs,
             autoCenter, holdDurationField, swipeActivate,
             holdLeftWhileTouch, doubleTapClickLock, toggleLeftClick, directionalMode, stickPlusMode,
-            directionalContainer, payloadField, excludeFromCameraFollow, cameraFollowStrength,
+            directionalContainer, payloadField, excludeFromCameraFollow, cameraFollowStrength, cameraFollowGameMouse,
             touchAimComponents, buttonAimComponents,
             buttonDirectionalComponents,
             buttonPlusComponents,
@@ -3340,6 +3347,9 @@ class PropertySheetBuilder(
             val strength = value?.takeIf { it.isFinite() }?.let(::cameraFollowStrengthPercent)
                 ?: model.cameraFollowStrengthPercent
             model.cameraFollowStrengthPercent = strength
+            val gameMouse = components.cameraFollowGameMouse?.isChecked ?: model.cameraFollowGameMouse
+            model.cameraFollowGameMouse = gameMouse
+            UdpClient.setCameraFollowGameMouse(gameMouse)
             UdpClient.setCameraFollowStrength(strength)
         }
         // Save common properties

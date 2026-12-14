@@ -236,6 +236,7 @@ object UdpClient {
     private val cameraFollowStateLock = Any()
     @Volatile private var cameraFollowEnabled = false
     private var cameraFollowStrength = 100f
+    private var cameraFollowGameMouse = false
     private var cameraFollowPreferences: SharedPreferences? = null
     private val manualRightStickOwners = mutableSetOf<Any>()
     private val mouseCameraFollowOwners = mutableSetOf<Any>()
@@ -435,7 +436,17 @@ object UdpClient {
             cameraFollowStrength = cameraFollowStrengthPercent(
                 preferences.getFloat("camera_follow_strength_percent", 100f)
             )
+            cameraFollowGameMouse = preferences.getBoolean("camera_follow_game_mouse", false)
         }
+    }
+
+    /** The pressed or saved Camera Follow button's choice: Game Mouse or the right stick. */
+    fun setCameraFollowGameMouse(gameMouse: Boolean) {
+        synchronized(cameraFollowStateLock) {
+            cameraFollowGameMouse = gameMouse
+            cameraFollowPreferences?.edit()?.putBoolean("camera_follow_game_mouse", gameMouse)?.apply()
+        }
+        resendCameraFollowOutput()
     }
 
     fun setCameraFollowStrength(percent: Float) {
@@ -450,13 +461,23 @@ object UdpClient {
     private fun resendCameraFollowStrength() {
         if (useCbv0) return
         val ticket = outputSafetyEpoch.nextTicket()
+        val strength = synchronized(cameraFollowStateLock) { cameraFollowStrength }
+        sendCameraFollowSetting(ticket, cameraFollowStrengthCommand(ticket.sessionId, ticket.sequence, strength))
+    }
+
+    private fun resendCameraFollowOutput() {
+        if (useCbv0) return
+        val ticket = outputSafetyEpoch.nextTicket()
+        val gameMouse = synchronized(cameraFollowStateLock) { cameraFollowGameMouse }
+        sendCameraFollowSetting(ticket, cameraFollowOutputCommand(ticket.sessionId, ticket.sequence, gameMouse))
+    }
+
+    private fun sendCameraFollowSetting(ticket: OutputSafetyEpoch.Ticket, command: String) {
         val route = captureOutputRoute()
         val socket = route.socket
         val serverAddress = route.address
         val serverPort = route.port
         val playerRole = route.player
-        val strength = synchronized(cameraFollowStateLock) { cameraFollowStrength }
-        val command = cameraFollowStrengthCommand(ticket.sessionId, ticket.sequence, strength)
         if (!isInitialized || socket == null || serverAddress == null) {
             if (ticketIsCurrent(ticket, route)) NetworkClient.sendGuarded(command) { ticketIsCurrent(ticket, route) }
             return
@@ -492,6 +513,7 @@ object UdpClient {
 
     fun resendCameraFollowState() {
         resendCameraFollowStrength()
+        resendCameraFollowOutput()
         val enabled = synchronized(cameraFollowStateLock) {
             cameraFollowEffective()
         }

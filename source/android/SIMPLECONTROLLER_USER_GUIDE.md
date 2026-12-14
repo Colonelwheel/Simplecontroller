@@ -1124,7 +1124,7 @@ A Button can start a persistent timed repeater with one tap and stop it with the
 
 Screenshots of an earlier version are available in the [SimpleController image album](https://imgur.com/a/simple-controller-app-MbGxUYt). The current interface contains newer options, so some labels and panels may look different.
 
-### Camera Follow participation and strength
+### Camera Follow participation, strength and Game Mouse turning
 
 Check **Exclude from Camera Follow** in a movement control's options to move your
 character without generating Camera Follow assistance from that control. Other
@@ -1135,6 +1135,14 @@ Edit your ordinary `CAMERA_FOLLOW` button to set **Camera Follow strength (%)**.
 **100%** is the existing response; **125%** increases both response and maximum
 camera output by 25%. Saving applies the new strength live, and pressing the
 button applies its saved strength before its normal toggle/on/off action.
+
+If a game ignores Camera Follow while you aim with Game Mouse (Fortnite, for
+example), check **Turn with Game Mouse instead of the right stick** under the
+strength field. Camera Follow then turns the camera with mouse movement, at the
+same strength. Aiming with TouchAim or Button Aim pauses it briefly, as manual
+right-stick aiming does. Each Camera Follow button carries its own choice, so
+check it on every page's Camera Follow button. A profile using it needs this
+app version or newer.
 See [Camera Follow controls](CAMERA_FOLLOW_CONTROLS.md) for persistence, profiles,
 ConsoleBridge limitations, and verified delivery details.
 

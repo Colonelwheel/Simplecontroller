@@ -23,7 +23,8 @@ import ipaddress
 import pyautogui
 from datetime import datetime
 from collections import deque
-from camera_follow import CameraFollowSettings, CameraFollowState
+from camera_follow import (CameraFollowSettings, CameraFollowState,
+                           GAME_MOUSE_OUTPUT, RIGHT_STICK_OUTPUT)
 from face_input_server import (FaceInputState, FaceInputServer, MergedGamepad, MergedDesktopInput,
                                synchronized, canonical_phone_key, keyboard_name, FACE_INPUT_TAG)
 from voice_input_server import VoiceInputState, VoiceInputServer
@@ -110,6 +111,11 @@ CAMERA_FOLLOW_SETTINGS = CameraFollowSettings(
     allow_sideways_steering=True,
 )
 CAMERA_FOLLOW_UPDATE_INTERVAL_SECONDS = 0.01
+# Game Mouse follow: mouse counts per second for a full right-stick push. At 100% strength
+# follow peaks at 0.45, about 900 counts/s; the game's mouse sensitivity sets the turn speed.
+CAMERA_FOLLOW_GAME_MOUSE_COUNTS_PER_SECOND = 2000.0
+# A late worker tick never turns more than this much time's worth at once.
+CAMERA_FOLLOW_MOUSE_MAX_INTERVAL_SECONDS = 0.05
 # NetworkClient heartbeats every 2 seconds; this clears assistance after missed input.
 CAMERA_FOLLOW_INPUT_LOSS_TIMEOUT_SECONDS = 5.0
 
@@ -353,6 +359,9 @@ camera_follow_input_lost = {
 # The pad callback and phone writes share release_state_lock with all face writes.
 camera_follow_phone_left_excluded = {player_id: False for player_id in gamepads}
 latest_camera_follow_strength_packets = {}
+latest_camera_follow_output_packets = {}
+camera_follow_mouse_last_at = {player_id: None for player_id in gamepads}
+camera_follow_mouse_failed = {player_id: False for player_id in gamepads}
 
 
 def effective_left_changed(player_id, x, y):
@@ -801,30 +810,56 @@ def handle_scroll(command):
         with timing_recorder.span("log_output"):
             logger.error(f"Bad SCROLL packet {command}: {e}")
 
-def apply_camera_follow_output(player_id, now=None, force=False):
-    """Apply the highest-priority RS source to the virtual controller."""
+def apply_camera_follow_output(player_id, now=None, force=False, emit_mouse=False):
+    """Apply the highest-priority RS source to the virtual controller.
+
+    With Game Mouse output, only the worker tick (``emit_mouse``) turns generated follow into
+    relative mouse movement, so one tick never moves the mouse twice.
+    """
     if player_id not in gamepads or player_id not in camera_follow_states:
         return
 
-    try:
-        with timing_recorder.observe_lock(camera_follow_output_locks[player_id]):
-            x, y, source = camera_follow_states[player_id].step(now)
+    now = time.monotonic() if now is None else now
+    with timing_recorder.observe_lock(camera_follow_output_locks[player_id]):
+        state = camera_follow_states[player_id]
+        try:
+            x, y, source = state.step(now)
             previous_x, previous_y, previous_source = camera_follow_last_right_output[player_id]
             changed = (
                 abs(x - previous_x) > 0.0001
                 or abs(y - previous_y) > 0.0001
                 or source != previous_source
             )
-            if not force and not changed:
-                return
+            if force or changed:
+                gamepad = gamepads[player_id]
+                gamepad.right_joystick_float(x_value_float=x, y_value_float=-y)
+                gamepad.update()
+                camera_follow_last_right_output[player_id] = (x, y, source)
+        except Exception as e:
+            with timing_recorder.span("log_output"):
+                logger.error(f"Failed to apply right-stick output for {player_id}: {e}")
+        if emit_mouse:
+            apply_camera_follow_mouse(player_id, state, now)
 
-            gamepad = gamepads[player_id]
-            gamepad.right_joystick_float(x_value_float=x, y_value_float=-y)
-            gamepad.update()
-            camera_follow_last_right_output[player_id] = (x, y, source)
-    except Exception as e:
-        with timing_recorder.span("log_output"):
-            logger.error(f"Failed to apply right-stick output for {player_id}: {e}")
+def apply_camera_follow_mouse(player_id, state, now):
+    """Send the Game Mouse follow that is due since the last worker tick."""
+    last_at = camera_follow_mouse_last_at[player_id]
+    camera_follow_mouse_last_at[player_id] = now
+    elapsed = 0.0 if last_at is None else min(max(0.0, now - last_at),
+                                               CAMERA_FOLLOW_MOUSE_MAX_INTERVAL_SECONDS)
+    counts = state.take_mouse_counts(elapsed, CAMERA_FOLLOW_GAME_MOUSE_COUNTS_PER_SECOND, now)
+    if not counts:
+        return
+    try:
+        with timing_recorder.span("native_mouse_output"):
+            send_relative_mouse(counts, 0)
+        camera_follow_mouse_failed[player_id] = False
+    except (OSError, ValueError) as error:
+        # Log once per failure run; the worker would otherwise repeat it every tick.
+        if not camera_follow_mouse_failed[player_id]:
+            camera_follow_mouse_failed[player_id] = True
+            with timing_recorder.span("log_output"):
+                logger.error(f"Camera Follow mouse movement failed for {player_id}: {error}")
 
 @synchronized(release_state_lock)
 def set_camera_follow_enabled(player_id, enabled):
@@ -839,6 +874,24 @@ def set_camera_follow_enabled(player_id, enabled):
         with timing_recorder.span("log_output"):
             logger.info(f"Camera Follow {'enabled' if enabled else 'disabled'}")
         apply_camera_follow_output(player_id, force=True)
+
+def note_manual_mouse_for_camera_follow(player_id, command):
+    """Phone mouse aim that moves the mouse pauses Game Mouse follow for the manual-override time.
+
+    Relative packets that round to no movement do not count, so a resting finger never holds
+    follow off. Absolute TOUCHPAD/POS packets always count.
+    """
+    state = camera_follow_states.get(player_id)
+    if state is None:
+        return
+    if command.startswith(("GAME_DELTA:", "DELTA:")):
+        try:
+            dx, dy = map(float, command.split(":", 1)[1].split(",", 1))
+            if not (int(dx * DELTA_GAIN) or int(dy * DELTA_GAIN)):
+                return
+        except (ValueError, OverflowError):
+            return
+    state.note_manual_mouse()
 
 def clear_camera_follow_player(player_id):
     """Clear generated/manual/macro RS state after input loss or disconnect."""
@@ -867,7 +920,7 @@ def camera_follow_worker():
                 pad = gamepads[player_id]
                 if pad.phone_left != (0.0, 0.0) or pad.face_left == (0.0, 0.0):
                     continue
-            apply_camera_follow_output(player_id)
+            apply_camera_follow_output(player_id, now=now, emit_mouse=True)
 
 def start_camera_follow_worker():
     global camera_follow_thread
@@ -1577,6 +1630,35 @@ def process_command(data, addr, player_id='player1', phone_guard=None):
             apply_camera_follow_output(player_id, force=True)
         return None
 
+    if data.startswith("CAMERA_FOLLOW_OUTPUT:"):
+        parts = data.split(":")
+        outputs = {"RIGHT_STICK": RIGHT_STICK_OUTPUT, "GAME_MOUSE": GAME_MOUSE_OUTPUT}
+        try:
+            if len(parts) != 4 or not parts[1] or player_id not in camera_follow_states:
+                raise ValueError("invalid output identity")
+            _, session_id, seq_text, output_text = parts
+            sequence = int(seq_text)
+            if sequence < 0 or output_text not in outputs:
+                raise ValueError("invalid output value")
+        except ValueError:
+            with timing_recorder.span("log_output"):
+                logger.warning(f"Bad Camera Follow output packet from {player_id}: {data}")
+            return None
+        with timing_recorder.observe_lock(release_state_lock):
+            if ordered_output and not output_packet_is_current(*ordered_output):
+                return None
+            if not output_packet_is_current(session_id, sequence):
+                return None
+            previous = latest_camera_follow_output_packets.get(player_id)
+            if previous and previous["session"] == session_id and sequence <= previous["seq"]:
+                return None
+            latest_camera_follow_output_packets[player_id] = {"session": session_id, "seq": sequence}
+            if camera_follow_states[player_id].set_output(outputs[output_text]):
+                with timing_recorder.span("log_output"):
+                    logger.info(f"Camera Follow turns with {output_text.replace('_', ' ').lower()}")
+                apply_camera_follow_output(player_id, force=True)
+        return None
+
     if data in ("CAMERA_FOLLOW:0", "CAMERA_FOLLOW:1"):
         set_camera_follow_enabled(player_id, data.endswith(":1"))
         return
@@ -1596,11 +1678,13 @@ def process_command(data, addr, player_id='player1', phone_guard=None):
         with timing_recorder.observe_lock(release_state_lock):
             if ordered_output and not output_packet_is_current(*ordered_output):
                 return None
+            note_manual_mouse_for_camera_follow(player_id, data)
             handle_game_mouse_delta(data)
         return
 
     # 2️⃣  Route legacy movement packets straight to handle_touchpad()
     if data.startswith(("DELTA:", "TOUCHPAD:", "POS:")):
+        note_manual_mouse_for_camera_follow(player_id, data)
         handle_touchpad(data)
         return                             # ← prevent duplicate work later
 

@@ -1,4 +1,4 @@
-# Camera Follow participation and live strength
+# Camera Follow participation, live strength and Game Mouse turning
 
 > Development reference for `dev`. Android paths are relative to this `source/android` project. Dated delivery paths, hashes, and verification reports describe their original snapshots. Use [current downloads](../../README.md), [branch compatibility](../../BRANCHES.md), and [the source map](../../ARCHITECTURE.md) for this layout.
 
@@ -29,12 +29,32 @@ output ceiling together. Existing activation delay, ramp durations, movement
 deadzone, manual override timeout, and manual/macro right-stick priority remain
 unchanged. Game settings still influence the actual camera turning speed.
 
+The same button options offer **Turn with Game Mouse instead of the right stick**
+(off by default). Use it for games that ignore or fight the virtual right stick
+while you aim with Game Mouse, such as Fortnite, which swaps between controller
+and mouse look. When checked, the receiver turns the camera with relative mouse
+movement through the Game Mouse path instead of the virtual right stick:
+
+- It uses the same follow amount, strength, activation delay and ramps. At 100%
+  strength the turn peaks at about 900 mouse counts per second; the game's mouse
+  sensitivity sets how fast that turns the camera.
+- The receiver sends the movement from its 10 ms Camera Follow update and keeps
+  fractions of a count between updates, so slow follow still turns evenly.
+- Phone mouse aim (TouchAim or Button Aim with Game Mouse, or touchpad movement)
+  pauses it at once for the manual override timeout. Manual or macro right-stick
+  input also still wins, as before.
+- The right stick stays neutral for follow in this mode.
+- Like strength, the choice applies per player when the button is pressed or its
+  options are saved, and it survives Release All and reconnects. Player 2 shares
+  the one Windows mouse.
+
 ## Persistence and compatibility
 
-Existing controls default to participation and 100% strength. Full controller
-save/reopen, transfer, and backup preserve the per-control values. A profile
-containing an exclusion or nondefault strength requires controller format 8;
-older apps reject that version rather than silently removing those settings.
+Existing controls default to participation, 100% strength and right-stick
+turning. Full controller save/reopen, transfer, and backup preserve the
+per-control values. A profile containing an exclusion or nondefault strength
+requires controller format 8; one with Game Mouse turning requires format 21.
+Older apps reject that version rather than silently removing those settings.
 Profiles using only previous features retain their previous format version.
 The transfer and backup envelopes remain version 1.
 
@@ -58,6 +78,12 @@ movement vector or its Camera Follow participation.
 Live strength uses `CAMERA_FOLLOW_STRENGTH:session:sequence:percent` with a separate
 strength freshness gate and the existing output safety barrier. The receiver
 rejects malformed, nonfinite, out-of-range, duplicate, and stale strength updates.
+
+Game Mouse turning uses `CAMERA_FOLLOW_OUTPUT:session:sequence:GAME_MOUSE` or
+`...:RIGHT_STICK`, with its own freshness gate and the same output safety barrier.
+The receiver rejects malformed, duplicate and stale values. Older receivers log the
+unknown command as a bad coordinate packet, ignore it and keep turning with the
+right stick.
 Facial left-stick movement retains its previous Camera Follow behavior when it
 is the active source; an excluded phone stick does not suppress that fallback.
 

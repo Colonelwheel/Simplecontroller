@@ -77,6 +77,8 @@ data class Control(
     // Movement eligibility only; manual right-stick priority is always preserved.
     var excludeFromCameraFollow: Boolean = false,
     var cameraFollowStrengthPercent: Float = 100f,
+    /** On a Camera Follow button: turn with Game Mouse movement instead of the right stick. */
+    var cameraFollowGameMouse: Boolean = false,
     /** Opt-in owned suppression; runtime claims are deliberately not serialized. */
     var mouseSuppressCameraFollow: Boolean = false,
     var floatingLocalAction: FloatingLocalAction = FloatingLocalAction.NONE,

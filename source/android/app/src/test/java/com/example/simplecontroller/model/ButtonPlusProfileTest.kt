@@ -39,7 +39,7 @@ class ButtonPlusProfileTest {
     @Test
     fun buttonPlusInAnOlderFormatAndTheWizardFormat_areRejected() {
         val encoded = encodeControllerProfile(profile(button().copy(buttonPlus = plus)))
-        listOf(17, 18, 19, 21).forEach { version ->
+        listOf(17, 18, 19, MAX_SUPPORTED_CONTROLLER_PROFILE_FORMAT_VERSION + 1).forEach { version ->
             val changed = encoded.replace(Regex("(\"formatVersion\"\\s*:\\s*)20"), "$1$version")
             assertThrows(IllegalArgumentException::class.java) { decodeControllerProfile(changed, "test") }
         }

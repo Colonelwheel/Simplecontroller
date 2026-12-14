@@ -6,6 +6,11 @@ import threading
 import time
 
 
+RIGHT_STICK_OUTPUT = "right_stick"
+GAME_MOUSE_OUTPUT = "game_mouse"
+CAMERA_FOLLOW_OUTPUTS = (RIGHT_STICK_OUTPUT, GAME_MOUSE_OUTPUT)
+
+
 @dataclass(frozen=True)
 class CameraFollowSettings:
     enabled_by_default: bool = False
@@ -56,6 +61,10 @@ class CameraFollowState:
         self.generated_x = 0.0
         self._last_target = 0.0
         self._last_step_at = time.monotonic() if now is None else float(now)
+        # Where generated follow goes. Manual and macro right-stick input always stays on the stick.
+        self.output = RIGHT_STICK_OUTPUT
+        self.mouse_override_until = 0.0
+        self._mouse_carry = 0.0
 
     def set_enabled(self, enabled, now=None):
         now = time.monotonic() if now is None else float(now)
@@ -67,9 +76,53 @@ class CameraFollowState:
             self.enabled = enabled
             self.generated_x = 0.0
             self._last_target = 0.0
+            self._mouse_carry = 0.0
             self._last_step_at = now
             self.movement_started_at = now if enabled and self._left_is_moving() else None
             return changed
+
+    def set_output(self, output, now=None):
+        """Turn with the right stick or with Game Mouse movement; returns whether it changed."""
+        if output not in CAMERA_FOLLOW_OUTPUTS:
+            raise ValueError(f"Camera Follow output must be one of {CAMERA_FOLLOW_OUTPUTS}")
+        now = time.monotonic() if now is None else float(now)
+        with self._lock:
+            if self.output == output:
+                return False
+            self.output = output
+            # The new device starts from rest; no generated turn carries over.
+            self.generated_x = 0.0
+            self._last_target = 0.0
+            self._mouse_carry = 0.0
+            self.mouse_override_until = 0.0
+            self._last_step_at = now
+            return True
+
+    def note_manual_mouse(self, now=None):
+        """Phone mouse aim pauses mouse follow, as manual right-stick input pauses stick follow."""
+        now = time.monotonic() if now is None else float(now)
+        with self._lock:
+            if self.output != GAME_MOUSE_OUTPUT:
+                return
+            self.mouse_override_until = now + self.settings.manual_override_timeout_ms / 1000.0
+
+    def take_mouse_counts(self, elapsed_seconds, counts_per_second, now=None):
+        """Whole horizontal mouse counts due for this interval; the fraction carries over.
+
+        Manual aim on either device stops mouse follow at once, as it does for stick follow.
+        """
+        now = time.monotonic() if now is None else float(now)
+        with self._lock:
+            if (self.output != GAME_MOUSE_OUTPUT or not self.enabled
+                    or abs(self.generated_x) <= 0.0001
+                    or self.macro_rs_active or self.manual_rs_active
+                    or now < self.manual_override_until or now < self.mouse_override_until):
+                self._mouse_carry = 0.0
+                return 0
+            self._mouse_carry += self.generated_x * counts_per_second * max(0.0, elapsed_seconds)
+            counts = int(self._mouse_carry)
+            self._mouse_carry -= counts
+            return counts
 
     def set_strength_percent(self, percent, now=None):
         """Scale response and output ceiling together, preserving timing/priority."""
@@ -150,13 +203,19 @@ class CameraFollowState:
             self.macro_rs_active = False
             self.manual_rs_active = False
             self.manual_override_until = 0.0
+            self.mouse_override_until = 0.0
             self.movement_started_at = None
             self.generated_x = 0.0
             self._last_target = 0.0
+            self._mouse_carry = 0.0
             self._last_step_at = now
 
     def step(self, now=None):
-        """Return ``(x, y, source)`` using macro/manual/follow/neutral priority."""
+        """Return the right stick's ``(x, y, source)`` using macro/manual/follow/neutral priority.
+
+        With Game Mouse output the generated follow is still computed here, but the stick
+        carries only manual and macro input; ``take_mouse_counts`` turns the follow into movement.
+        """
         now = time.monotonic() if now is None else float(now)
         with self._lock:
             elapsed = max(0.0, now - self._last_step_at)
@@ -194,7 +253,8 @@ class CameraFollowState:
                 return self.manual_rs_x, self.manual_rs_y, "manual"
             if now < self.manual_override_until:
                 return self.manual_rs_x, self.manual_rs_y, "manual_override"
-            if self.enabled and abs(self.generated_x) > 0.0001:
+            if (self.enabled and self.output == RIGHT_STICK_OUTPUT
+                    and abs(self.generated_x) > 0.0001):
                 return self.generated_x, 0.0, "camera_follow"
             if not self.enabled:
                 return self.manual_rs_x, self.manual_rs_y, "manual"
@@ -207,6 +267,8 @@ class CameraFollowState:
         if not self.enabled or self.macro_rs_active or self.manual_rs_active:
             return 0.0
         if now < self.manual_override_until or not self._left_is_moving():
+            return 0.0
+        if self.output == GAME_MOUSE_OUTPUT and now < self.mouse_override_until:
             return 0.0
         if self.movement_started_at is None:
             return 0.0

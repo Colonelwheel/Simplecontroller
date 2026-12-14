@@ -17,6 +17,7 @@ import com.example.simplecontroller.model.touchAimContactOptionsValidationError
 import com.example.simplecontroller.model.RESERVED_WIZARD_CONTROLLER_PROFILE_FORMAT_VERSION
 import com.example.simplecontroller.model.TOUCH_AIM_CONTACT_OPTIONS_CONTROLLER_PROFILE_FORMAT_VERSION
 import com.example.simplecontroller.model.BUTTON_PLUS_CONTROLLER_PROFILE_FORMAT_VERSION
+import com.example.simplecontroller.model.CAMERA_FOLLOW_GAME_MOUSE_CONTROLLER_PROFILE_FORMAT_VERSION
 import com.example.simplecontroller.model.buttonPlusError
 import com.example.simplecontroller.model.actionPayloads
 import com.example.simplecontroller.model.payloadModifiersValidationError
@@ -121,8 +122,8 @@ fun decodeControllerProfile(text: String, profileName: String): ControllerProfil
         val rawControls = json.parseToJsonElement(normalizedText)
         require(!rawControls.hasPayloadModifierConfiguration() && !rawControls.hasStageTouchAimConfiguration() &&
             !rawControls.hasButtonMacroConfiguration() && !rawControls.hasTouchAimContactOptionConfiguration() &&
-            !rawControls.hasButtonPlusConfiguration()) {
-            "Payload modifiers, Macro Mode, stage tuning, TouchAim click lock/latch options and Button+ require a versioned controller profile."
+            !rawControls.hasButtonPlusConfiguration() && !rawControls.hasCameraFollowGameMouseConfiguration()) {
+            "Payload modifiers, Macro Mode, stage tuning, TouchAim click lock/latch options, Button+ and Camera Follow Game Mouse require a versioned controller profile."
         }
         val controls = json.decodeFromString<List<Control>>(normalizedText)
         val pageId = stableLegacyBasePageId(profileName)
@@ -163,6 +164,10 @@ fun decodeControllerProfile(text: String, profileName: String): ControllerProfil
 internal fun requireFloatingOptionsFormat(profile: JsonObject, version: Int) {
     require(version != RESERVED_WIZARD_CONTROLLER_PROFILE_FORMAT_VERSION) {
         "Profile format $version comes from the separate Wizard test build and isn't supported here."
+    }
+    require(version >= CAMERA_FOLLOW_GAME_MOUSE_CONTROLLER_PROFILE_FORMAT_VERSION ||
+        !profile.hasCameraFollowGameMouseConfiguration()) {
+        "Camera Follow Game Mouse requires controller profile format $CAMERA_FOLLOW_GAME_MOUSE_CONTROLLER_PROFILE_FORMAT_VERSION."
     }
     require(version >= BUTTON_PLUS_CONTROLLER_PROFILE_FORMAT_VERSION || !profile.hasButtonPlusConfiguration()) {
         "Button+ requires controller profile format $BUTTON_PLUS_CONTROLLER_PROFILE_FORMAT_VERSION."

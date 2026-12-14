@@ -132,6 +132,17 @@ internal fun JsonElement.hasButtonPlusConfiguration(): Boolean = when (this) {
     else -> false
 }
 
+/** Raw check for the format 21 Camera Follow Game Mouse choice; anything but a plain false counts. */
+internal fun JsonElement.hasCameraFollowGameMouseConfiguration(): Boolean = when (this) {
+    is JsonArray -> any { it.hasCameraFollowGameMouseConfiguration() }
+    is JsonObject -> any { (key, value) ->
+        (key == "cameraFollowGameMouse" &&
+            !(value is JsonPrimitive && !value.isString && value.content == "false")) ||
+            value.hasCameraFollowGameMouseConfiguration()
+    }
+    else -> false
+}
+
 internal fun requirePayloadFeatureSchema(
     value: JsonObject,
     label: String,
