@@ -164,7 +164,8 @@ The dev editor uses inline expandable sections for aiming details, stages,
 detection/sensors, click lock, saved setups, and appearance. Stage summaries
 describe the current field values; they never apply or normalize settings.
 Low/Medium/High retain their separate commands, Press/Hold choice, sensitivity,
-confirmation, both latch flags, quick-rise requirement, and movement gate.
+confirmation, both latch flags, stay-on-across-touches toggle (with Keep holding
+between touches), quick-rise requirement, and movement gate.
 A stage with no commands can still change aim sensitivity.
 
 **Expand all settings** reveals inactive fields for the selected mode as well,
@@ -245,6 +246,28 @@ with none of them keeps the earlier code path unchanged.
 - **During click lock, latch until click lock is off (per stage):** while click
   lock is on, the stage latches and stays held across lifts until click lock turns
   off. Outside click lock this option does nothing by itself.
+- **Stay on across touches (per stage):** each fresh squeeze into the stage, held
+  for its own Enter Stage Confirmation time, turns it on or off, and it stays on
+  across lifts and later touches until the next such squeeze. A squeeze is fresh
+  after every touch-down (so a landing that already reaches the stage counts) and
+  after the gated target falls below the stage (threshold minus hysteresis); a flip
+  needs a new one, so holding a squeeze never flickers it, and relaxing then
+  squeezing again in the same touch flips it back. Quick rise, can't-start-while-
+  moving, growth, confirmation and the click-lock tap guard apply to these squeezes
+  as to any stage start; a squeeze still waiting at lift, or when the lock engages,
+  doesn't count. While on, the stage counts as latched (it and, with Keep lower
+  holds, the stages below it stay active while touching). Turned off while still
+  squeezed, its commands release at once and the active level steps down to the next
+  lower stage (a toggle stage that is off is never the active level). Hysteresis comes from the finger's own level, so a
+  toggle that is on doesn't lower the squeeze needed to turn it off. **Keep holding
+  between touches** (default on) keeps the stage's commands held while lifted (lower
+  stages carried by Keep lower holds still release at lift); off releases them at
+  each lift and holds them again at the next touch-down. Latch until lift and the
+  click-lock latch do nothing on a toggle stage. Click lock lock/unlock leaves
+  toggles alone; edit mode, leaving the app, page changes, Release All and a
+  cancelled touch turn every toggle off. The control tints in the top toggled
+  stage's color and shows, for example, `HIGH ON`; turning on vibrates 25 ms and off
+  15 ms.
 - **Click lock:** ported from the touchpad's UR-style click lock. Tap (at most
   **Tap max time**, default 180 ms, and **Tap max movement**, default 20 px), touch
   again within the **Second-touch gap** (default 120 ms) and hold still for **Hold
@@ -279,8 +302,8 @@ with none of them keeps the earlier code path unchanged.
   locking touch, without resetting the aim origin. After an unlock or hard release
   the next touch aims normally.
 
-Latches and click lock use the reversible leased stage path, so every stage
-command must be releasable while either is enabled. The click lock command is
+Latches, toggles and click lock use the reversible leased stage path, so every
+stage command must be releasable while any of them is enabled. The click lock command is
 an ALTERNATE lease: if it shares an output with a stage (for example RT), the
 output stays held until both release it. `D` counts from lock-on, `R` repeats
 while locked, `HRD`/`SOR` run at a normal unlock (or each lift in only-while-
@@ -293,7 +316,7 @@ Full layouts, duplicate controls/pages, portable transfers, backups and reusable
 manual profiles preserve the new settings. Profiles with new tuning or modifier
 syntax require controller format 14, format 15 when R is stored, or format 16
 when D is stored, or format 17 when U or Macro Mode is stored. Dev's click lock,
-latch, growth, quick-rise, can't-start-while-moving and easing-off options require format 19 and manual
+latch, stay-on-across-touches, growth, quick-rise, can't-start-while-moving and easing-off options require format 19 and manual
 TouchAim profile schema 7 (format 18 and schema 6 belong to the Wizard test build
 and are rejected). Reusable libraries use conditional schema
 versions so older apps reject unsupported features before silently dropping them.

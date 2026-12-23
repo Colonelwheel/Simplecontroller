@@ -8,7 +8,7 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class TouchAimStageOptions(
-    /** Once this stage confirms, its commands stay held until the finger lifts. */
+    /** Once this stage confirms, its commands stay held until the finger lifts (unless it toggles). */
     val latchUntilLift: Boolean = false,
     /** While click lock is on, a latched stage stays held until click lock turns off. */
     val latchUntilClickLockOff: Boolean = false,
@@ -22,7 +22,16 @@ data class TouchAimStageOptions(
      * on stays on, and a quick rise seen while the start is blocked doesn't count.
      */
     val noStartWhileMovingPx: Float? = null,
-    val noStartWhileMovingMs: Long = DEFAULT_NO_START_WHILE_MOVING_MS
+    val noStartWhileMovingMs: Long = DEFAULT_NO_START_WHILE_MOVING_MS,
+    /**
+     * Each fresh squeeze into this stage (held for its confirmation time) turns it on or off, and
+     * it stays on across lifts and touches until the next one. A squeeze is fresh after a
+     * touch-down or after the reading falls below the stage, so holding it never flickers.
+     * [latchUntilLift] and [latchUntilClickLockOff] do nothing on a stage with this on.
+     */
+    val toggleAcrossTouches: Boolean = false,
+    /** While toggled on: true keeps the commands held with the finger up; false holds them only while touching. */
+    val toggleHoldBetweenTouches: Boolean = true
 ) {
     val requiresQuickRise: Boolean get() = (quickRiseAmount ?: 0f) > 0f
 

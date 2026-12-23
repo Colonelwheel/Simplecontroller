@@ -35,7 +35,9 @@ class TouchAimHandler(
     private val stateScopeProvider: () -> PhoneOutputScope? = scopeProvider,
     private val onMouseAimEngaged: () -> Unit = {},
     /** Called only for gesture lock/unlock (not hard releases), e.g. for vibration feedback. */
-    private val onClickLockChanged: (Boolean) -> Unit = {}
+    private val onClickLockChanged: (Boolean) -> Unit = {},
+    /** Called when a squeeze turns a "stay on across touches" stage on (true) or off; not on hard releases. */
+    private val onStageToggleChanged: (Boolean) -> Unit = {}
 ) {
     private data class OutputCommand(val raw: String, val key: String)
     private data class TouchLift(val timeMs: Long, val x: Float, val y: Float)
@@ -82,14 +84,25 @@ class TouchAimHandler(
     private var appliedLatched: Set<TouchContactLevel> = emptySet()
     /** Latches kept from earlier touches while locked; they stay applied during the tap guard. */
     private var carriedLatches: Set<TouchContactLevel> = emptySet()
+    private val stageToggles = TouchAimStageToggleTracker(::stageConfirmationMs)
+    /**
+     * The level the finger's own reading holds (confirmed stage plus ordinary latches, without
+     * toggles). With a toggle option it drives hysteresis, so a toggle that is on doesn't lower the
+     * squeeze needed to turn it off. Controls without one keep using [currentLevel].
+     */
+    private var detectionLevel = TouchContactLevel.AIM_ONLY
 
     val isClickLocked: Boolean
         get() = clickLock.isLocked
 
+    /** "Stay on across touches" stages that are on now. */
+    val toggledStages: Set<TouchContactLevel>
+        get() = if (isTwoStateMode()) emptySet() else activeToggles()
+
     fun hasRuntimeState(): Boolean = activePointerId != MotionEvent.INVALID_POINTER_ID ||
         heldCommands.isNotEmpty() || pendingPresses.isNotEmpty() || aimPayloadLease != null ||
         shootPayloadLease != null || aimOutput.isActive() || payloadExecutor.activeLeaseCount() > 0 ||
-        clickLock.isLocked
+        clickLock.isLocked || stageToggles.on.isNotEmpty()
 
     fun onTouch(event: MotionEvent) {
         when (event.actionMasked) {
@@ -130,9 +143,13 @@ class TouchAimHandler(
             rememberReleasedHold(ButtonAimPayloadOwner.ALTERNATE, model.touchAimShootPayload, shootPayloadLease)
         }
         // A gesture already hard-released (e.g. a payload error) has no touch left to classify.
-        val keepLatched = if (cancelled || activePointerId == MotionEvent.INVALID_POINTER_ID) emptySet()
-            else finishClickLockTouch(lift)
-        stagePayloads.finish(cancelled, keepLatched)
+        val naturalLift = !cancelled && activePointerId != MotionEvent.INVALID_POINTER_ID
+        val keepLatched = if (naturalLift) finishClickLockTouch(lift) else emptySet()
+        // Toggles that are on stay on; with "Keep holding between touches" their commands stay held too.
+        val keepToggled = if (naturalLift) {
+            activeToggles().filterTo(mutableSetOf()) { stageOptions(it)?.toggleHoldBetweenTouches == true }
+        } else emptySet()
+        stagePayloads.finish(cancelled, keepLatched + keepToggled)
         twoStateMachine = null
         if (cancelled) {
             payloadExecutor.releaseAllLeases()
@@ -141,10 +158,14 @@ class TouchAimHandler(
             clickLock.reset()
             clickLockLease = null
             latchTracker.clear()
+            // ...and turns every toggle off.
+            stageToggles.clear()
         } else {
             latchTracker.retainOnly(keepLatched)
+            stageToggles.endTouch()
         }
         appliedLatched = emptySet()
+        detectionLevel = TouchContactLevel.AIM_ONLY
         aimPayloadLease = null
         shootPayloadLease = null
         finitePayloadLeases.clear()
@@ -225,6 +246,7 @@ class TouchAimHandler(
             contactTracker.start(event.eventTime)
             movement.start(event.eventTime, event.getX(event.actionIndex), event.getY(event.actionIndex))
             carriedLatches = latchTracker.latched.toSet()
+            stageToggles.startTouch()
             if (clickLockEnabled()) {
                 val lockEvent = clickLock.onDown(
                     event.eventTime, event.getX(event.actionIndex), event.getY(event.actionIndex)
@@ -678,10 +700,32 @@ class TouchAimHandler(
         listOf(model.touchLowOptions, model.touchMediumOptions, model.touchHighOptions)
             .any { it.latchUntilLift || it.latchUntilClickLockOff }
 
+    private fun anyToggleOption(): Boolean =
+        listOf(model.touchLowOptions, model.touchMediumOptions, model.touchHighOptions).any { it.toggleAcrossTouches }
+
+    /** Stages set to "stay on across touches". */
+    private fun toggleLevels(): Set<TouchContactLevel> =
+        listOf(TouchContactLevel.LOW, TouchContactLevel.MEDIUM, TouchContactLevel.HIGH).filterTo(linkedSetOf()) {
+            modelStageOptions(it).toggleAcrossTouches
+        }
+
+    /** Toggles that are on, limited to stages still set to toggle. */
+    private fun activeToggles(): Set<TouchContactLevel> {
+        val levels = toggleLevels()
+        return stageToggles.on.filterTo(linkedSetOf()) { it in levels }
+    }
+
+    /** Hysteresis level for new samples; see [detectionLevel]. */
+    private fun contactDetectionLevel(): TouchContactLevel = if (anyToggleOption()) detectionLevel else currentLevel
+
+    private fun reportToggleFlips(flips: List<TouchAimStageToggleFlip>) {
+        if (flips.isNotEmpty()) onStageToggleChanged(flips.any { it.turnedOn })
+    }
+
     /** Only controls that turn on a new option take the contact path; others are unchanged. */
     private fun usesContactRuntime(): Boolean = !isTwoStateMode() && (
         model.touchScoreEaseOffSmoothing != null || model.touchGrowth.enabled || model.touchAimClickLock.enabled ||
-            anyLatchOption() ||
+            anyLatchOption() || anyToggleOption() ||
             listOf(model.touchLowOptions, model.touchMediumOptions, model.touchHighOptions)
                 .any { it.requiresQuickRise || it.blocksStartWhileMoving }
         )
@@ -700,9 +744,9 @@ class TouchAimHandler(
     private fun movementBlockedStarts(timeMs: Long): Set<TouchContactLevel> =
         if (movementGateEnabled()) touchAimMovementBlockedStarts(movement, ::modelStageOptions, timeMs) else emptySet()
 
-    /** Latches and click lock share outputs, so they use the leased stage path. */
+    /** Latches, toggles and click lock share outputs, so they use the leased stage path. */
     private fun usesLeasedContactStages(): Boolean =
-        !isTwoStateMode() && (model.touchAimClickLock.enabled || anyLatchOption())
+        !isTwoStateMode() && (model.touchAimClickLock.enabled || anyLatchOption() || anyToggleOption())
 
     private fun contactConfig() = TouchAimContactConfig(
         riseSmoothing = model.touchScoreSmoothing,
@@ -730,20 +774,28 @@ class TouchAimHandler(
         } else null
     }
 
-    /** Stages that may latch now: until lift, or until click lock off while locked. */
+    /**
+     * Stages that may latch now: until lift, or until click lock off while locked. A stage set to
+     * stay on across touches uses its toggle instead.
+     */
     private fun latchableLevels(): Set<TouchContactLevel> =
         listOf(TouchContactLevel.LOW, TouchContactLevel.MEDIUM, TouchContactLevel.HIGH).filterTo(mutableSetOf()) {
             val options = stageOptions(it) ?: return@filterTo false
-            options.latchUntilLift || (options.latchUntilClickLockOff && clickLock.isLocked)
+            !options.toggleAcrossTouches &&
+                (options.latchUntilLift || (options.latchUntilClickLockOff && clickLock.isLocked))
         }
 
     private fun updateContactScore(rawScore: Float, timeMs: Long) {
-        val target = contactTracker.onSample(rawScore, timeMs, currentLevel, movementBlockedStarts(timeMs))
+        val target = contactTracker.onSample(rawScore, timeMs, contactDetectionLevel(), movementBlockedStarts(timeMs))
         currentScore = contactTracker.score
         hasScore = true
         stageConfirmation.onTarget(target, timeMs)
         latchTracker.onTarget(target, timeMs, latchableLevels(), contactTracker::isAllowed)
+        val flips = stageToggles.onTarget(
+            target, timeMs, toggleLevels(), contactTracker::isAllowed, stagesHeldOff(timeMs)
+        )
         applyContactLevel(timeMs)
+        reportToggleFlips(flips)
         scheduleContactTimers()
         onStateChanged()
     }
@@ -752,12 +804,19 @@ class TouchAimHandler(
      * The active level is the confirmed stage, raised to the highest latched stage. While the tap
      * guard holds stages off, only latches carried in from earlier touches apply. Confirmation and
      * latch timing keep running underneath, so a squeeze already held when the guard ends by time
-     * or movement applies at once; a lock or a lift discards it instead.
+     * or movement applies at once; a lock or a lift discards it instead. Toggles that are on count
+     * as latched (and carried); a toggle stage that is off can't be the active level.
      */
     private fun applyContactLevel(timeMs: Long) {
+        val heldOff = stagesHeldOff(timeMs)
+        val toggled = activeToggles()
         val (effective, latched) = touchAimAppliedContact(
-            stageConfirmation.confirmedLevel, latchTracker.latched, stagesHeldOff(timeMs), carriedLatches
+            stageConfirmation.confirmedLevel, latchTracker.latched + toggled, heldOff, carriedLatches + toggled,
+            toggledOff = toggleLevels() - toggled
         )
+        detectionLevel = touchAimAppliedContact(
+            stageConfirmation.confirmedLevel, latchTracker.latched, heldOff, carriedLatches
+        ).level
         if (effective != currentLevel || latched != appliedLatched) {
             appliedLatched = latched
             transitionTo(effective, latched)
@@ -770,6 +829,7 @@ class TouchAimHandler(
         val deadline = listOfNotNull(
             stageConfirmation.nextDeadlineMs(),
             latchTracker.nextDeadlineMs(),
+            stageToggles.nextDeadlineMs(),
             if (clickLockEnabled()) clickLock.lockDeadlineMs() else null,
             // A still finger may send no MOVE when the tap guard ends, so wake up for it.
             if (tapGuardEnabled()) clickLock.tapOrLockDeadlineMs(SystemClock.uptimeMillis()) else null,
@@ -785,20 +845,26 @@ class TouchAimHandler(
                 activePointerId == MotionEvent.INVALID_POINTER_ID || !usesContactRuntime()
             ) return@Runnable
             val now = SystemClock.uptimeMillis()
+            val flips = mutableListOf<TouchAimStageToggleFlip>()
             if (movementGateEnabled()) {
                 // Check the last sample again: a stage blocked while moving may start now.
-                contactTracker.reevaluate(now, currentLevel, movementBlockedStarts(now))?.let { target ->
+                contactTracker.reevaluate(now, contactDetectionLevel(), movementBlockedStarts(now))?.let { target ->
                     stageConfirmation.onTarget(target, now)
                     latchTracker.onTarget(target, now, latchableLevels(), contactTracker::isAllowed)
+                    flips += stageToggles.onTarget(
+                        target, now, toggleLevels(), contactTracker::isAllowed, stagesHeldOff(now)
+                    )
                 }
             }
             stageConfirmation.onTime(now)
             latchTracker.onTime(now)
+            flips += stageToggles.onTime(now, stagesHeldOff(now))
             if (clickLockEnabled() && clickLock.onTime(now) == TouchAimClickLockEvent.LOCKED) {
                 engageClickLock(now)
                 if (generation != touchSessionGeneration) return@Runnable
             }
             applyContactLevel(now)
+            reportToggleFlips(flips)
             onStateChanged()
             scheduleContactTimers()
         }
@@ -828,6 +894,7 @@ class TouchAimHandler(
             contactTracker.restartGrowth(timeMs)
             stageConfirmation.reset()
             latchTracker.retainOnly(carriedLatches)
+            stageToggles.discardPending()
         }
         onClickLockChanged(true)
         onStateChanged()

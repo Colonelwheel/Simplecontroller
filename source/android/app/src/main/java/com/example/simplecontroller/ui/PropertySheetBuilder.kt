@@ -170,7 +170,9 @@ class PropertySheetBuilder(
         val quickRiseAmount: EditText,
         val quickRiseWindowMs: EditText,
         val noStartWhileMovingPx: EditText,
-        val noStartWhileMovingMs: EditText
+        val noStartWhileMovingMs: EditText,
+        val toggleAcrossTouches: CheckBox,
+        val toggleHoldBetweenTouches: CheckBox
     )
 
     /** Manual three-stage options stored with controller format 19. */
@@ -1842,9 +1844,14 @@ class PropertySheetBuilder(
             add(if (useGrowth.isChecked) "growth ${growth.text}" else "fixed threshold ${fixed.text}")
             add(sensitivitySummary(tuning.sensitivity))
             add(confirmationSummary(tuning.enterConfirmationMs))
-            if (options.latchUntilLift.isChecked) add("latches until lift")
+            val toggles = options.toggleAcrossTouches.isChecked
+            if (toggles) add(
+                "stays on across touches until squeezed again, " +
+                    if (options.toggleHoldBetweenTouches.isChecked) "held between touches" else "held only while touching"
+            )
+            if (options.latchUntilLift.isChecked) add(if (toggles) "lift latch stored, inactive" else "latches until lift")
             if (options.latchUntilClickLockOff.isChecked) add(
-                if (clickLockEnabled.isChecked) "latches across lifts while locked" else "lock latch stored, inactive"
+                if (clickLockEnabled.isChecked && !toggles) "latches across lifts while locked" else "lock latch stored, inactive"
             )
             if ((options.quickRiseAmount.text.toString().toFloatOrNull() ?: 0f) > 0f)
                 add("quick rise ${options.quickRiseAmount.text} within ${options.quickRiseWindowMs.text} ms")
@@ -2745,8 +2752,25 @@ class PropertySheetBuilder(
             lockLatch, "During click lock, latch until click lock is off", options.latchUntilClickLockOff
         )
         sections.relevant(lockLatch, clickLockEnabled)
+        val toggleAcrossTouches = addCheckBox(
+            container, "Stay on across touches (squeeze to this stage again to turn it off)", options.toggleAcrossTouches
+        )
+        val toggleDetails = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            container.addView(this)
+        }
+        val toggleHoldBetweenTouches = addCheckBox(
+            toggleDetails, "Keep holding between touches", options.toggleHoldBetweenTouches
+        )
+        toggleDetails.addView(TextView(context).apply {
+            text = "Each new squeeze to this stage turns it on or off. Relax below the stage before squeezing " +
+                "again. Without Keep holding, it's held only while touching. Latch until lift and the click-lock latch don't apply " +
+                "to this stage. Release All, edit mode, page changes and leaving the app turn it off."
+        })
+        sections.relevant(toggleDetails) { toggleAcrossTouches.isChecked }
         return TouchAimStageOptionComponents(
-            latchUntilLift, latchUntilClickLockOff, quickRiseAmount, quickRiseWindow, noStartPx, noStartMs
+            latchUntilLift, latchUntilClickLockOff, quickRiseAmount, quickRiseWindow, noStartPx, noStartMs,
+            toggleAcrossTouches, toggleHoldBetweenTouches
         )
     }
 
@@ -2804,7 +2828,9 @@ class PropertySheetBuilder(
                 noStartWhileMovingPx = noStartPx,
                 noStartWhileMovingMs = inputs.noStartWhileMovingMs.longIn(
                     previous.noStartWhileMovingMs, 1L..TouchAimStageOptions.MAX_NO_START_WHILE_MOVING_MS
-                )
+                ),
+                toggleAcrossTouches = inputs.toggleAcrossTouches.isChecked,
+                toggleHoldBetweenTouches = inputs.toggleHoldBetweenTouches.isChecked
             )
         }
         model.touchLowOptions = readStage(fields.lowOptions, model.touchLowOptions)
@@ -2835,12 +2861,12 @@ class PropertySheetBuilder(
             )
         )
 
-        // Latches and click lock share outputs through the reversible stage path, so every stage
-        // and the lock command must be releasable. Report it now instead of only at touch time.
+        // Latches, toggles and click lock share outputs through the reversible stage path, so every
+        // stage and the lock command must be releasable. Report it now instead of only at touch time.
         val lock = model.touchAimClickLock
         val usesSharedPath = lock.enabled ||
             listOf(model.touchLowOptions, model.touchMediumOptions, model.touchHighOptions)
-                .any { it.latchUntilLift || it.latchUntilClickLockOff }
+                .any { it.latchUntilLift || it.latchUntilClickLockOff || it.toggleAcrossTouches }
         val problem = when {
             lock.enabled && lock.payload.isNotBlank() ->
                 ButtonAimPayloadPolicy.stateValidationError(lock.payload)?.let { "Click lock command: $it" }
@@ -2848,7 +2874,7 @@ class PropertySheetBuilder(
         } ?: if (usesSharedPath) {
             listOf(model.touchLowPayload, model.touchMediumPayload, model.touchHighPayload)
                 .firstNotNullOfOrNull(ButtonAimPayloadPolicy::stateValidationError)
-                ?.let { "Latch/click lock stage commands: $it" }
+                ?.let { "Latch/toggle/click lock stage commands: $it" }
         } else null
         problem?.let { Toast.makeText(context, "TouchAim: $it", Toast.LENGTH_LONG).show() }
     }

@@ -72,6 +72,42 @@ class TouchAimContactOptionsProfileTest {
         assertTrue(runCatching { decodeControllerProfile(legacyArray, "Array") }.isFailure)
     }
 
+    @Test fun toggleAcrossTouches_selectsFormatNineteen_roundTrips_andIsRejectedByOlderFormats() {
+        // The default "Keep holding between touches" (on) alone doesn't change the format.
+        assertEquals(5, profile(touchAim().copy(touchHighOptions = TouchAimStageOptions(toggleHoldBetweenTouches = true)))
+            .requiredFormatVersion())
+        val toggles = listOf(
+            touchAim().copy(touchHighOptions = TouchAimStageOptions(toggleAcrossTouches = true)),
+            // Stored but inactive (toggle off) still counts, like other inactive settings.
+            touchAim().copy(touchLowOptions = TouchAimStageOptions(toggleHoldBetweenTouches = false))
+        )
+        toggles.forEach { control ->
+            assertEquals(19, profile(control).requiredFormatVersion())
+            val raw = JsonObject(json.parseToJsonElement(encodeControllerProfile(profile(control))).jsonObject +
+                ("formatVersion" to JsonPrimitive(17)))
+            assertTrue(runCatching { decodeControllerProfile(raw.toString(), "Old") }
+                .exceptionOrNull()!!.message.orEmpty().contains("format 19"))
+        }
+        val control = touchAim().copy(
+            touchMediumOptions = TouchAimStageOptions(toggleAcrossTouches = true, toggleHoldBetweenTouches = false),
+            touchHighOptions = TouchAimStageOptions(latchUntilLift = true, toggleAcrossTouches = true)
+        )
+        val source = profile(control)
+        val saved = decodeControllerProfile(encodeControllerProfile(source), "Toggle").profile
+        assertEquals(19, saved.formatVersion)
+        assertEquals(source.pages, saved.pages)
+        assertEquals(source.pages, decodeControllerProfileTransfer(
+            encodeControllerProfileTransfer("Toggle", source), "Fallback").result.profile.pages)
+        val duplicate = deepCopyControls(listOf(control), regenerateIds = true).single()
+        assertEquals(control.copy(id = duplicate.id), duplicate)
+        val manual = control.captureManualTouchAimProfile(ID, "Toggle", 1)!!
+        assertEquals(7, manual.schemaVersion)
+        val target = touchAim()
+        assertTrue(manual.applyTo(target))
+        assertEquals(control.touchMediumOptions, target.touchMediumOptions)
+        assertEquals(control.touchHighOptions, target.touchHighOptions)
+    }
+
     @Test fun wizardFormatEighteen_isStillRejected() {
         val raw = JsonObject(json.parseToJsonElement(encodeControllerProfile(profile(touchAim()))).jsonObject +
             ("formatVersion" to JsonPrimitive(18)))

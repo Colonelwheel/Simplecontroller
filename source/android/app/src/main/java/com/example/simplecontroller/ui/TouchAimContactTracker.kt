@@ -205,16 +205,20 @@ internal data class TouchAimAppliedContact(val level: TouchContactLevel, val lat
 /**
  * The level to apply: the confirmed stage raised to the highest latched stage. While [heldOff]
  * (click-lock tap guard) no new stage starts, so only latches [carried] in from earlier touches
- * apply; confirmation and latch timing keep running underneath.
+ * apply; confirmation and latch timing keep running underneath. A confirmed stage in [toggledOff]
+ * (a "stay on across touches" stage that is off) steps down to the next lower stage, the way a
+ * quick-rise block caps the target; toggles that are on come in through [latched] and [carried].
  */
 internal fun touchAimAppliedContact(
     confirmed: TouchContactLevel,
     latched: Set<TouchContactLevel>,
     heldOff: Boolean,
-    carried: Set<TouchContactLevel>
+    carried: Set<TouchContactLevel>,
+    toggledOff: Set<TouchContactLevel> = emptySet()
 ): TouchAimAppliedContact {
-    val applied = if (heldOff) latched.filterTo(linkedSetOf()) { it in carried } else latched.toSet()
-    val base = if (heldOff) TouchContactLevel.AIM_ONLY else confirmed
+    val applied = (if (heldOff) latched.filterTo(linkedSetOf()) { it in carried } else latched.toSet()) - toggledOff
+    var base = if (heldOff) TouchContactLevel.AIM_ONLY else confirmed
+    while (base in toggledOff) base = touchAimLevelBelow(base)
     val latchedTop = applied.maxByOrNull { it.rank }
     val level = if (latchedTop != null && latchedTop.rank > base.rank) latchedTop else base
     return TouchAimAppliedContact(level, applied)
@@ -280,5 +284,112 @@ internal class TouchAimStageLatchTracker(private val confirmationMs: (TouchConta
             }
         }
         return changed
+    }
+}
+
+internal fun touchAimLevelBelow(level: TouchContactLevel): TouchContactLevel = when (level) {
+    TouchContactLevel.HIGH -> TouchContactLevel.MEDIUM
+    TouchContactLevel.MEDIUM -> TouchContactLevel.LOW
+    else -> TouchContactLevel.AIM_ONLY
+}
+
+/** One "stay on across touches" stage turning on ([turnedOn]) or off. */
+internal data class TouchAimStageToggleFlip(val level: TouchContactLevel, val turnedOn: Boolean)
+
+/**
+ * Pure timing for "stay on across touches". Each fresh squeeze into a toggle stage, held for that
+ * stage's Enter Stage Confirmation time, flips it on or off. A squeeze is fresh when the stage is
+ * armed: every stage is armed at touch-down (the finger was off) and again whenever the gated
+ * target falls below it (hysteresis comes from the target). A flip disarms the stage until then,
+ * so holding a squeeze never flickers it, and relaxing then squeezing again in the same touch
+ * flips it back. While [onTarget]'s heldOff is true (click-lock tap guard) no flip can start.
+ * The on set lasts across touches until [clear].
+ */
+internal class TouchAimStageToggleTracker(private val confirmationMs: (TouchContactLevel) -> Long) {
+    private val onLevels = linkedSetOf<TouchContactLevel>()
+    private val armed = mutableSetOf<TouchContactLevel>()
+    private val reachSince = mutableMapOf<TouchContactLevel, Long>()
+    private var lastTarget = TouchContactLevel.AIM_ONLY
+    private var lastToggleable: Set<TouchContactLevel> = emptySet()
+    private var lastAllowed: (TouchContactLevel) -> Boolean = { true }
+    private var lastHeldOff = false
+
+    val on: Set<TouchContactLevel> get() = onLevels
+
+    /** A new touch: the finger was off, so every stage can flip again. */
+    fun startTouch() {
+        armed.clear()
+        armed += STAGES
+        reachSince.clear()
+        lastTarget = TouchContactLevel.AIM_ONLY
+        lastHeldOff = false
+    }
+
+    /** Lift: a squeeze still waiting for its confirmation doesn't count. The on set stays. */
+    fun endTouch() {
+        reachSince.clear()
+        lastTarget = TouchContactLevel.AIM_ONLY
+    }
+
+    /** Click lock engaged: the press used to lock doesn't count toward a flip. */
+    fun discardPending() = reachSince.clear()
+
+    /** Hard release: everything turns off. */
+    fun clear() {
+        onLevels.clear()
+        armed.clear()
+        reachSince.clear()
+        lastTarget = TouchContactLevel.AIM_ONLY
+    }
+
+    fun onTarget(
+        target: TouchContactLevel,
+        timeMs: Long,
+        toggleable: Set<TouchContactLevel>,
+        allowed: (TouchContactLevel) -> Boolean,
+        heldOff: Boolean
+    ): List<TouchAimStageToggleFlip> {
+        lastTarget = target
+        lastToggleable = toggleable
+        lastAllowed = allowed
+        lastHeldOff = heldOff
+        return evaluate(timeMs)
+    }
+
+    fun onTime(timeMs: Long, heldOff: Boolean): List<TouchAimStageToggleFlip> {
+        lastHeldOff = heldOff
+        return evaluate(timeMs)
+    }
+
+    fun nextDeadlineMs(): Long? = reachSince
+        .map { (level, since) -> since + confirmationMs(level).coerceAtLeast(0L) }
+        .minOrNull()
+
+    private fun evaluate(timeMs: Long): List<TouchAimStageToggleFlip> {
+        val flips = mutableListOf<TouchAimStageToggleFlip>()
+        for (level in STAGES) {
+            if (level !in lastToggleable) {
+                reachSince.remove(level)
+                continue
+            }
+            if (lastTarget.rank < level.rank) {
+                armed += level
+                reachSince.remove(level)
+                continue
+            }
+            if (level !in armed || lastHeldOff || !lastAllowed(level)) {
+                reachSince.remove(level)
+                continue
+            }
+            val since = reachSince.getOrPut(level) { timeMs }
+            if (timeMs - since >= confirmationMs(level).coerceAtLeast(0L)) {
+                reachSince.remove(level)
+                armed -= level
+                val turnedOn = onLevels.add(level)
+                if (!turnedOn) onLevels.remove(level)
+                flips += TouchAimStageToggleFlip(level, turnedOn)
+            }
+        }
+        return flips
     }
 }

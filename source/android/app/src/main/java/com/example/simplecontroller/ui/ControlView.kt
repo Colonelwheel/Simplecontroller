@@ -393,6 +393,11 @@ class ControlView(
                 onClickLockChanged = { locked ->
                     triggerStrongVibration(if (locked) 25L else 15L)
                     invalidate()
+                },
+                // Same feedback for a "stay on across touches" stage turning on or off.
+                onStageToggleChanged = { turnedOn ->
+                    triggerStrongVibration(if (turnedOn) 25L else 15L)
+                    invalidate()
                 }
             )
         } else {
@@ -646,16 +651,24 @@ class ControlView(
     private fun drawTouchAim(canvas: Canvas) {
         val level = touchAimHandler?.currentLevel ?: TouchContactLevel.AIM_ONLY
         val isTwoStateShooting = touchAimHandler?.isTwoStateShooting == true
-        val levelColor = if (isTwoStateShooting) Color.rgb(218, 73, 73) else when (level) {
+        fun colorOf(stage: TouchContactLevel) = when (stage) {
             TouchContactLevel.AIM_ONLY -> Color.rgb(47, 126, 150)
             TouchContactLevel.LOW -> Color.rgb(54, 156, 112)
             TouchContactLevel.MEDIUM -> Color.rgb(232, 169, 52)
             TouchContactLevel.HIGH -> Color.rgb(218, 73, 73)
         }
+        val levelColor = if (isTwoStateShooting) Color.rgb(218, 73, 73) else colorOf(level)
 
         paint.style = Style.FILL
         paint.color = ContextCompat.getColor(context, R.color.touchpad_blue)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        val toggled = touchAimHandler?.toggledStages.orEmpty().sortedBy { it.rank }
+        toggled.lastOrNull()?.let { top ->
+            // Tint in the top toggled stage's color so a stage left on is obvious between touches.
+            val color = colorOf(top)
+            paint.color = Color.argb(90, Color.red(color), Color.green(color), Color.blue(color))
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        }
         val clickLocked = touchAimHandler?.isClickLocked == true
         if (clickLocked) {
             // Tint the whole surface so an active click lock is obvious before the next touch.
@@ -683,7 +696,9 @@ class ControlView(
         val score = touchAimHandler?.currentScore ?: 0f
         val stateLabel = if (isTwoStateShooting) "SHOOT" else level.displayName
         val lockLabel = if (clickLocked) "LOCK " else ""
-        canvas.drawText("$lockLabel$stateLabel  ${"%.2f".format(score)}", cx, height - 14f, paint)
+        val toggleLabel = if (toggled.isEmpty()) "" else
+            toggled.joinToString("+") { it.displayName } + " ON \u00B7 "
+        canvas.drawText("$lockLabel$toggleLabel$stateLabel  ${"%.2f".format(score)}", cx, height - 14f, paint)
         paint.textAlign = Paint.Align.LEFT
         paint.typeface = android.graphics.Typeface.DEFAULT
     }
