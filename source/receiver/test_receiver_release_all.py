@@ -191,6 +191,39 @@ class ReleaseAllReceiverTest(unittest.TestCase):
             self.assertEqual((0.0, 0.0), (camera_x, camera_y), player_id)
             self.assertIn(camera_source, ("neutral", "manual"), player_id)
 
+    def test_release_all_sends_no_mouse_button_up_that_nothing_pressed(self):
+        # Windows opens right-click menus on a lone right button-up.
+        receiver.desktop_input.phone.clear()
+        for target in ("MOUSE_LEFT", "MOUSE_RIGHT"):
+            receiver.desktop_input.emitted[target] = False
+
+        acknowledgement = self.command("player1:RELEASE_ALL:no-press-session:1")
+
+        self.assertEqual("RELEASE_ALL_ACK:no-press-session:1", acknowledgement)
+        self.assertNotIn("left", fake_pyautogui.ups)
+        self.assertNotIn("right", fake_pyautogui.ups)
+
+    def test_release_all_releases_a_phone_mouse_press_exactly_once(self):
+        self.command("player1:OUTPUT:press-session:1:MOUSE_RIGHT_DOWN")
+        self.assertIn("right", fake_pyautogui.down)
+
+        self.command("player1:RELEASE_ALL:press-session:2")
+
+        self.assertNotIn("right", fake_pyautogui.down)
+        self.assertEqual(1, fake_pyautogui.ups.count("right"))
+        self.assertNotIn("left", fake_pyautogui.ups)
+
+    def test_release_all_retries_a_mouse_release_after_an_uncertain_write(self):
+        receiver.desktop_input.phone.clear()
+        receiver.desktop_input.emitted["MOUSE_LEFT"] = False
+        receiver.desktop_input.emitted["MOUSE_RIGHT"] = None
+
+        self.command("player1:RELEASE_ALL:uncertain-session:1")
+
+        self.assertEqual(1, fake_pyautogui.ups.count("right"))
+        self.assertFalse(receiver.desktop_input.emitted["MOUSE_RIGHT"])
+        self.assertNotIn("left", fake_pyautogui.ups)
+
     def test_duplicate_release_all_is_idempotent(self):
         first = self.command("player1:RELEASE_ALL:retry-session:7")
         self.command("player1:OUTPUT:retry-session:8:X360A_HOLD")

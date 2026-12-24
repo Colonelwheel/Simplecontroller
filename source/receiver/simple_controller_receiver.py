@@ -655,11 +655,17 @@ def release_outputs(player_ids, reason="explicit RELEASE_ALL"):
             with timing_recorder.span("log_output"):
                 logger.warning(f"Failed to retry pending {target} release: {e}")
 
-    # Mouse output is shared by Windows, so idempotently release every supported button.
+    # Release every mouse button the receiver pressed, or may have pressed after a
+    # failed write. A left/right button-up that nothing pressed still reaches
+    # Windows, and most programs open their right-click menu on a right button-up.
     for mouse_button in ("left", "right", "middle"):
         try:
             if mouse_button in ('left', 'right'):
-                desktop_input.phone_set('MOUSE_' + mouse_button.upper(), False)
+                target = 'MOUSE_' + mouse_button.upper()
+                if target in desktop_input.phone:
+                    desktop_input.phone_set(target, False)
+                else:
+                    desktop_input.clear_unowned(target)
             else:
                 with timing_recorder.span("native_mouse_output"):
                     pyautogui.mouseUp(button=mouse_button)
