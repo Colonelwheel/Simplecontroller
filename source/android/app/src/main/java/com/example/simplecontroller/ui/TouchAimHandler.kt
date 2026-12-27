@@ -84,7 +84,14 @@ class TouchAimHandler(
     private var appliedLatched: Set<TouchContactLevel> = emptySet()
     /** Latches kept from earlier touches while locked; they stay applied during the tap guard. */
     private var carriedLatches: Set<TouchContactLevel> = emptySet()
-    private val stageToggles = TouchAimStageToggleTracker(::stageConfirmationMs)
+    private val stageToggles = TouchAimStageToggleTracker(::stageConfirmationMs).apply {
+        offWindowMs = { level ->
+            modelStageOptions(level).takeIf { it.toggleOffOnlyAtTouchStart }?.toggleOffWindowMs
+        }
+        offAfterIdleMs = { level -> modelStageOptions(level).toggleOffAfterIdleMs }
+    }
+    /** Turns toggles off after the finger has been off long enough; posted at each natural lift. */
+    private var toggleIdleRunnable: Runnable? = null
     /**
      * The level the finger's own reading holds (confirmed stage plus ordinary latches, without
      * toggles). With a toggle option it drives hysteresis, so a toggle that is on doesn't lower the
@@ -130,6 +137,7 @@ class TouchAimHandler(
         confirmationRunnable?.let(handler::removeCallbacks)
         confirmationRunnable = null
         handler.removeCallbacksAndMessages(null)
+        toggleIdleRunnable = null
 
         twoStateMachine?.terminate(
             if (cancelled) TwoStateTouchAimTermination.CANCEL else TwoStateTouchAimTermination.FINGER_LIFT
@@ -162,7 +170,7 @@ class TouchAimHandler(
             stageToggles.clear()
         } else {
             latchTracker.retainOnly(keepLatched)
-            stageToggles.endTouch()
+            stageToggles.endTouch(lift?.timeMs ?: SystemClock.uptimeMillis())
         }
         appliedLatched = emptySet()
         detectionLevel = TouchContactLevel.AIM_ONLY
@@ -193,7 +201,29 @@ class TouchAimHandler(
         currentLevel = TouchContactLevel.AIM_ONLY
         currentScore = 0f
         hasScore = false
+        if (!cancelled) scheduleToggleIdleOff()
         onStateChanged()
+    }
+
+    /** With the finger off, a toggle set to "turn off after not touching" turns off when its time is up. */
+    private fun scheduleToggleIdleOff() {
+        toggleIdleRunnable?.let(handler::removeCallbacks)
+        toggleIdleRunnable = null
+        val deadline = stageToggles.idleDeadlineMs() ?: return
+        val runnable = Runnable {
+            toggleIdleRunnable = null
+            if (activePointerId != MotionEvent.INVALID_POINTER_ID) return@Runnable
+            val flips = stageToggles.expireIdle(SystemClock.uptimeMillis())
+            if (flips.isNotEmpty()) {
+                // With "Keep holding between touches" their commands were still held: release them now.
+                stagePayloads.releaseKept(flips.mapTo(mutableSetOf()) { it.level })
+                reportToggleFlips(flips)
+                onStateChanged()
+            }
+            scheduleToggleIdleOff() // another stage may have a longer time
+        }
+        toggleIdleRunnable = runnable
+        handler.postDelayed(runnable, (deadline - SystemClock.uptimeMillis()).coerceAtLeast(0L))
     }
 
     private fun startGesture(event: MotionEvent) {
@@ -206,6 +236,9 @@ class TouchAimHandler(
         ) {
             releaseAll()
         }
+        // Touching again stops the "turn off after not touching" countdown.
+        toggleIdleRunnable?.let(handler::removeCallbacks)
+        toggleIdleRunnable = null
         activePointerId = event.getPointerId(event.actionIndex)
         stateOutputScope = stateScopeProvider()
         touchSessionGeneration++
@@ -246,7 +279,7 @@ class TouchAimHandler(
             contactTracker.start(event.eventTime)
             movement.start(event.eventTime, event.getX(event.actionIndex), event.getY(event.actionIndex))
             carriedLatches = latchTracker.latched.toSet()
-            stageToggles.startTouch()
+            stageToggles.startTouch(event.eventTime)
             if (clickLockEnabled()) {
                 val lockEvent = clickLock.onDown(
                     event.eventTime, event.getX(event.actionIndex), event.getY(event.actionIndex)

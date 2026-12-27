@@ -268,6 +268,17 @@ with none of them keeps the earlier code path unchanged.
   cancelled touch turn every toggle off. The control tints in the top toggled
   stage's color and shows, for example, `HIGH ON`; turning on vibrates 25 ms and off
   15 ms.
+  - **Turn off only at the start of a touch** (default off; **...squeeze within**,
+    default 600 ms, 1-5000): while the stage is on, a squeeze turns it off only if
+    the flip registers (after the tap guard and its confirmation) within that time
+    of touch-down; later squeezes in the touch do nothing. Once the stage flips in a
+    touch it isn't re-armed by relaxing, so it changes at most once per touch
+    (turning on has no time limit). With the click-lock tap guard (180 ms) and a
+    100 ms confirmation, the earliest off is about 280 ms after touch-down.
+  - **Turn off by itself after not touching for** (seconds, blank or 0 = never,
+    0.1-600): the countdown starts at a natural lift and stops at the next
+    touch-down; when it runs out the stage turns off, its commands release if Keep
+    holding kept them held, and it vibrates 15 ms. Each stage uses its own time.
 - **Click lock:** ported from the touchpad's UR-style click lock. Tap (at most
   **Tap max time**, default 180 ms, and **Tap max movement**, default 20 px), touch
   again within the **Second-touch gap** (default 120 ms) and hold still for **Hold
@@ -316,7 +327,7 @@ Full layouts, duplicate controls/pages, portable transfers, backups and reusable
 manual profiles preserve the new settings. Profiles with new tuning or modifier
 syntax require controller format 14, format 15 when R is stored, or format 16
 when D is stored, or format 17 when U or Macro Mode is stored. Dev's click lock,
-latch, stay-on-across-touches, growth, quick-rise, can't-start-while-moving and easing-off options require format 19 and manual
+latch, stay-on-across-touches (including its touch-start and not-touching turn-off settings), growth, quick-rise, can't-start-while-moving and easing-off options require format 19 and manual
 TouchAim profile schema 7 (format 18 and schema 6 belong to the Wizard test build
 and are rejected). Reusable libraries use conditional schema
 versions so older apps reject unsupported features before silently dropping them.

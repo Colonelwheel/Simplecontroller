@@ -108,6 +108,49 @@ class TouchAimContactOptionsProfileTest {
         assertEquals(control.touchHighOptions, target.touchHighOptions)
     }
 
+    @Test fun toggleTouchStartAndIdleOff_selectFormatNineteen_roundTrip_andAreValidated() {
+        // Each new setting alone counts, even while the toggle itself is off.
+        listOf(
+            TouchAimStageOptions(toggleOffOnlyAtTouchStart = true),
+            TouchAimStageOptions(toggleOffWindowMs = 450L),
+            TouchAimStageOptions(toggleOffAfterIdleMs = 8_000L)
+        ).forEach { assertEquals(19, profile(touchAim().copy(touchLowOptions = it)).requiredFormatVersion()) }
+        val control = touchAim().copy(touchHighOptions = TouchAimStageOptions(
+            toggleAcrossTouches = true, toggleHoldBetweenTouches = false,
+            toggleOffOnlyAtTouchStart = true, toggleOffWindowMs = 450L, toggleOffAfterIdleMs = 8_000L
+        ))
+        val source = profile(control)
+        val saved = decodeControllerProfile(encodeControllerProfile(source), "Toggle").profile
+        assertEquals(19, saved.formatVersion)
+        assertEquals(source.pages, saved.pages)
+        assertEquals(source.pages, decodeControllerProfileTransfer(
+            encodeControllerProfileTransfer("Toggle", source), "Fallback").result.profile.pages)
+        val duplicate = deepCopyControls(listOf(control), regenerateIds = true).single()
+        assertEquals(control.copy(id = duplicate.id), duplicate)
+        val manual = control.captureManualTouchAimProfile(ID, "Toggle", 1)!!
+        val target = touchAim()
+        assertTrue(manual.applyTo(target))
+        assertEquals(control.touchHighOptions, target.touchHighOptions)
+        // Ranges: window 1-5000 ms; idle blank or 0.1-600 s.
+        assertNull(TouchAimStageOptions().validationError("High"))
+        assertNull(TouchAimStageOptions(toggleOffWindowMs = 5_000L, toggleOffAfterIdleMs = 600_000L).validationError("High"))
+        assertNull(TouchAimStageOptions(toggleOffWindowMs = 1L, toggleOffAfterIdleMs = 100L).validationError("High"))
+        listOf(
+            TouchAimStageOptions(toggleOffWindowMs = 0L),
+            TouchAimStageOptions(toggleOffWindowMs = 5_001L),
+            TouchAimStageOptions(toggleOffAfterIdleMs = 99L),
+            TouchAimStageOptions(toggleOffAfterIdleMs = 600_001L)
+        ).forEach { assertNotNull(it.toString(), it.validationError("High")) }
+        // An out-of-range value is refused when saving and when loading.
+        val bad = profile(touchAim().copy(touchHighOptions = TouchAimStageOptions(toggleOffAfterIdleMs = 50L)))
+        assertTrue(runCatching { encodeControllerProfile(bad) }.isFailure)
+        val text = encodeControllerProfile(source)
+        val stored = Regex("\"toggleOffAfterIdleMs\"\\s*:\\s*8000")
+        assertEquals(1, stored.findAll(text).count())
+        val badText = text.replace(stored, "\"toggleOffAfterIdleMs\": 50")
+        assertTrue(runCatching { decodeControllerProfile(badText, "Bad") }.isFailure)
+    }
+
     @Test fun wizardFormatEighteen_isStillRejected() {
         val raw = JsonObject(json.parseToJsonElement(encodeControllerProfile(profile(touchAim()))).jsonObject +
             ("formatVersion" to JsonPrimitive(18)))

@@ -203,6 +203,130 @@ class TouchAimStageToggleTest {
         assertEquals(listOf("RT:1.0", "RT:0.0"), f.events)
     }
 
+    // "Turn off only at the start of a touch" (600 ms window) and "turn off after not touching".
+
+    private fun startOnlyTracker(confirmMs: Long = 0L, windowMs: Long = 600L) =
+        TouchAimStageToggleTracker { confirmMs }.apply { offWindowMs = { if (it == HIGH) windowMs else null } }
+
+    @Test fun touchStartOnly_relaxingAndBigTurnsInTheSameTouch_cantTurnItOff() {
+        val t = startOnlyTracker()
+        t.startTouch(0L)
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, true)), t.target(HIGH, 300L))
+        t.target(MEDIUM, 400L) // relax to fine-tune
+        assertTrue(t.target(HIGH, 500L).isEmpty()) // a big turn grows the finger back to High
+        t.target(LOW, 900L)
+        assertTrue(t.target(HIGH, 1_500L).isEmpty())
+        assertEquals(high, t.on)
+    }
+
+    @Test fun touchStartOnly_aSqueezeRightAfterTouchingTurnsItOff_andItCantComeBackInThatTouch() {
+        val t = startOnlyTracker()
+        t.startTouch(0L)
+        t.target(HIGH, 100L) // on
+        t.endTouch(1_000L)
+        t.startTouch(2_000L)
+        t.target(AIM_ONLY, 2_000L)
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, false)), t.target(HIGH, 2_300L))
+        t.target(MEDIUM, 2_400L)
+        assertTrue(t.target(HIGH, 2_500L).isEmpty()) // one change per touch: stays off
+        assertTrue(t.on.isEmpty())
+        // Turning on isn't limited to the start of a touch.
+        t.endTouch(3_000L)
+        t.startTouch(4_000L)
+        t.target(MEDIUM, 4_000L)
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, true)), t.target(HIGH, 9_000L))
+    }
+
+    @Test fun touchStartOnly_aSqueezeAfterTheWindowNeverTurnsItOff() {
+        val t = startOnlyTracker()
+        t.startTouch(0L)
+        t.target(HIGH, 0L) // on
+        t.endTouch(100L)
+        t.startTouch(1_000L)
+        t.target(MEDIUM, 1_000L)
+        assertTrue(t.target(HIGH, 1_601L).isEmpty()) // 601 ms after touching down
+        t.target(MEDIUM, 1_700L)
+        assertTrue(t.target(HIGH, 1_800L).isEmpty())
+        assertEquals(high, t.on)
+    }
+
+    @Test fun touchStartOnly_theWindowCountsUntilTheChangeRegisters_includingTapGuardAndConfirmation() {
+        // Like the phone: tap guard until 180 ms, then High's 100 ms confirmation.
+        val t = startOnlyTracker(confirmMs = 100L)
+        t.startTouch(0L)
+        t.target(HIGH, 0L)
+        t.onTime(100L, heldOff = false) // on
+        t.endTouch(200L)
+        t.startTouch(1_000L)
+        assertTrue(t.target(HIGH, 1_050L, heldOff = true).isEmpty())
+        assertTrue(t.onTime(1_180L, heldOff = false).isEmpty()) // guard ends, confirmation starts
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, false)), t.onTime(1_280L, heldOff = false))
+        // A squeeze whose confirmation would finish after the window doesn't count.
+        t.endTouch(1_300L)
+        t.startTouch(2_000L)
+        t.target(HIGH, 2_000L)
+        t.onTime(2_100L, heldOff = false) // on again (turning on has no window)
+        t.endTouch(2_200L)
+        t.startTouch(3_000L)
+        t.target(MEDIUM, 3_000L)
+        assertTrue(t.target(HIGH, 3_550L).isEmpty())
+        assertTrue(t.onTime(3_650L, heldOff = false).isEmpty()) // 650 ms > 600 ms
+        assertEquals(high, t.on)
+    }
+
+    @Test fun idleOff_turnsItOffAfterTheTimeWithoutTouching() {
+        val t = TouchAimStageToggleTracker { 0L }.apply { offAfterIdleMs = { if (it == HIGH) 5_000L else null } }
+        t.startTouch(0L)
+        t.target(HIGH, 0L)
+        t.endTouch(1_000L)
+        assertEquals(6_000L, t.idleDeadlineMs())
+        assertTrue(t.expireIdle(5_999L).isEmpty())
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, false)), t.expireIdle(6_000L))
+        assertTrue(t.on.isEmpty())
+        assertNull(t.idleDeadlineMs())
+    }
+
+    @Test fun idleOff_touchingAgainStopsTheCountdown_andTheNextLiftRestartsIt() {
+        val t = TouchAimStageToggleTracker { 0L }.apply { offAfterIdleMs = { 5_000L } }
+        t.startTouch(0L)
+        t.target(HIGH, 0L)
+        t.endTouch(1_000L)
+        t.startTouch(5_500L)
+        assertNull(t.idleDeadlineMs())
+        assertTrue(t.expireIdle(20_000L).isEmpty()) // touching: never expires
+        assertEquals(high, t.on)
+        t.endTouch(21_000L)
+        assertEquals(26_000L, t.idleDeadlineMs())
+    }
+
+    @Test fun idleOff_eachStageUsesItsOwnTime_andBlankNeverExpires() {
+        val times = mapOf(MEDIUM to 2_000L, HIGH to 5_000L)
+        val t = TouchAimStageToggleTracker { 0L }.apply { offAfterIdleMs = { times[it] } }
+        t.startTouch(0L)
+        t.target(HIGH, 0L, toggleable = setOf(LOW, MEDIUM, HIGH))
+        assertEquals(setOf(LOW, MEDIUM, HIGH), t.on)
+        t.endTouch(0L)
+        assertEquals(2_000L, t.idleDeadlineMs())
+        assertEquals(listOf(TouchAimStageToggleFlip(MEDIUM, false)), t.expireIdle(2_000L))
+        assertEquals(5_000L, t.idleDeadlineMs())
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, false)), t.expireIdle(5_000L))
+        assertNull(t.idleDeadlineMs())
+        assertEquals(setOf(LOW), t.on)
+    }
+
+    @Test fun idleOff_releasesAStageStillHeldBetweenTouches() {
+        val f = Fixture()
+        val stages = listOf(stage(HIGH, "RT:1.0"))
+        f.controller.transition(stages, HIGH, false, emptySet(), high)
+        f.controller.finish(cancelled = false, keepLevels = high) // Keep holding: RT stays up
+        assertEquals(listOf("RT:1.0"), f.events)
+        f.controller.releaseKept(high)
+        assertEquals(listOf("RT:1.0", "RT:0.0"), f.events)
+        f.controller.releaseKept(high) // nothing left to release
+        f.controller.finish(cancelled = true)
+        assertEquals(listOf("RT:1.0", "RT:0.0"), f.events)
+    }
+
     private fun stage(level: TouchContactLevel, payload: String) =
         TouchAimPayloadStage(level, payload, TouchStageAction.HOLD)
 

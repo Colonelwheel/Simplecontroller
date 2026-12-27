@@ -84,6 +84,19 @@ internal class TouchAimStagePayloadController(
         finiteLeases.clear()
     }
 
+    /** Releases stages kept across a lift (e.g. a toggle that turned off by itself), as a lift would. */
+    fun releaseKept(levels: Set<TouchContactLevel>) {
+        val departing = stageLeases.filterKeys { it in levels }
+        if (departing.isEmpty()) return
+        executor.releaseNormallyTogether(*departing.values.map { it.lease }.distinctBy { it.id }.toTypedArray())
+        departing.forEach { (level, active) ->
+            if (active.config.action == TouchStageAction.HOLD) {
+                retiredHolds[level] = TouchAimReleasedPayload(active.config.payload, active.lease)
+            }
+            stageLeases.remove(level)
+        }
+    }
+
     private fun activate(stage: TouchAimPayloadStage) {
         if (stage.payload.isBlank()) return
         val press = stage.action == TouchStageAction.PRESS

@@ -172,7 +172,10 @@ class PropertySheetBuilder(
         val noStartWhileMovingPx: EditText,
         val noStartWhileMovingMs: EditText,
         val toggleAcrossTouches: CheckBox,
-        val toggleHoldBetweenTouches: CheckBox
+        val toggleHoldBetweenTouches: CheckBox,
+        val toggleOffOnlyAtTouchStart: CheckBox,
+        val toggleOffWindowMs: EditText,
+        val toggleOffAfterIdleSeconds: EditText
     )
 
     /** Manual three-stage options stored with controller format 19. */
@@ -1849,6 +1852,10 @@ class PropertySheetBuilder(
                 "stays on across touches until squeezed again, " +
                     if (options.toggleHoldBetweenTouches.isChecked) "held between touches" else "held only while touching"
             )
+            if (toggles && options.toggleOffOnlyAtTouchStart.isChecked)
+                add("turns off only within ${options.toggleOffWindowMs.text} ms of touching")
+            val idleText = options.toggleOffAfterIdleSeconds.text.toString().trim()
+            if (toggles && (idleText.toFloatOrNull() ?: 0f) > 0f) add("turns off after $idleText s without touching")
             if (options.latchUntilLift.isChecked) add(if (toggles) "lift latch stored, inactive" else "latches until lift")
             if (options.latchUntilClickLockOff.isChecked) add(
                 if (clickLockEnabled.isChecked && !toggles) "latches across lifts while locked" else "lock latch stored, inactive"
@@ -2762,17 +2769,57 @@ class PropertySheetBuilder(
         val toggleHoldBetweenTouches = addCheckBox(
             toggleDetails, "Keep holding between touches", options.toggleHoldBetweenTouches
         )
+        val toggleOffOnlyAtTouchStart = addCheckBox(
+            toggleDetails, "Turn off only at the start of a touch", options.toggleOffOnlyAtTouchStart
+        )
+        val offWindowDetails = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            toggleDetails.addView(this)
+        }
+        val toggleOffWindow = addLongField(
+            offWindowDetails, "...squeeze within (ms after touching down)", options.toggleOffWindowMs
+        )
+        sections.relevant(offWindowDetails) { toggleOffOnlyAtTouchStart.isChecked }
+        toggleDetails.addView(TextView(context).apply {
+            text = "Turn off by itself after not touching for (seconds, blank = never)"
+        })
+        val toggleOffAfterIdle = addTextField(
+            toggleDetails, options.toggleOffAfterIdleMs?.let(::secondsText).orEmpty(),
+            "Blank = never", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        ).apply {
+            setSingleLine(true)
+            doAfterTextChanged {
+                val input = it.toString().trim()
+                val seconds = input.toFloatOrNull()
+                val minSeconds = TouchAimStageOptions.MIN_TOGGLE_IDLE_MS / 1000f
+                val maxSeconds = TouchAimStageOptions.MAX_TOGGLE_IDLE_MS / 1000f
+                error = if (input.isNotEmpty() &&
+                    (seconds == null || !seconds.isFinite() || (seconds > 0f && seconds !in minSeconds..maxSeconds))
+                ) {
+                    "Enter seconds from ${secondsText(TouchAimStageOptions.MIN_TOGGLE_IDLE_MS)} to " +
+                        "${maxSeconds.toInt()} (0 or blank = never)"
+                } else null
+            }
+        }
         toggleDetails.addView(TextView(context).apply {
             text = "Each new squeeze to this stage turns it on or off. Relax below the stage before squeezing " +
-                "again. Without Keep holding, it's held only while touching. Latch until lift and the click-lock latch don't apply " +
-                "to this stage. Release All, edit mode, page changes and leaving the app turn it off."
+                "again. Without Keep holding, it's held only while touching. With Turn off only at the start of a " +
+                "touch, a squeeze turns it off only within that time after touching down, and it changes at most " +
+                "once per touch, so relaxing and big turns can't turn it off. The timer starts when you lift and " +
+                "stops when you touch again. Latch until lift and the click-lock latch don't apply to this stage. " +
+                "Release All, edit mode, page changes and leaving the app turn it off."
         })
         sections.relevant(toggleDetails) { toggleAcrossTouches.isChecked }
         return TouchAimStageOptionComponents(
             latchUntilLift, latchUntilClickLockOff, quickRiseAmount, quickRiseWindow, noStartPx, noStartMs,
-            toggleAcrossTouches, toggleHoldBetweenTouches
+            toggleAcrossTouches, toggleHoldBetweenTouches, toggleOffOnlyAtTouchStart, toggleOffWindow,
+            toggleOffAfterIdle
         )
     }
+
+    /** 5000 -> "5", 2500 -> "2.5". */
+    private fun secondsText(ms: Long): String =
+        if (ms % 1000L == 0L) (ms / 1000L).toString() else "%.1f".format(ms / 1000.0)
 
     private fun addLongField(container: LinearLayout, label: String, value: Long): EditText {
         container.addView(TextView(context).apply { text = label })
@@ -2818,6 +2865,16 @@ class PropertySheetBuilder(
                 parsedMove > 0f -> parsedMove.coerceAtMost(TouchAimStageOptions.MAX_NO_START_MOVEMENT_PX)
                 else -> null // 0 or less turns it off
             }
+            val idleText = inputs.toggleOffAfterIdleSeconds.text.toString().trim()
+            val idleSeconds = idleText.toFloatOrNull()?.takeIf(Float::isFinite)
+            val idleMs = when {
+                idleText.isEmpty() -> null
+                idleSeconds == null -> previous.toggleOffAfterIdleMs // unreadable entry keeps the old value
+                idleSeconds > 0f -> (idleSeconds * 1000f).roundToInt().toLong().coerceIn(
+                    TouchAimStageOptions.MIN_TOGGLE_IDLE_MS, TouchAimStageOptions.MAX_TOGGLE_IDLE_MS
+                )
+                else -> null // 0 or less turns it off
+            }
             return TouchAimStageOptions(
                 latchUntilLift = inputs.latchUntilLift.isChecked,
                 latchUntilClickLockOff = inputs.latchUntilClickLockOff.isChecked,
@@ -2830,7 +2887,12 @@ class PropertySheetBuilder(
                     previous.noStartWhileMovingMs, 1L..TouchAimStageOptions.MAX_NO_START_WHILE_MOVING_MS
                 ),
                 toggleAcrossTouches = inputs.toggleAcrossTouches.isChecked,
-                toggleHoldBetweenTouches = inputs.toggleHoldBetweenTouches.isChecked
+                toggleHoldBetweenTouches = inputs.toggleHoldBetweenTouches.isChecked,
+                toggleOffOnlyAtTouchStart = inputs.toggleOffOnlyAtTouchStart.isChecked,
+                toggleOffWindowMs = inputs.toggleOffWindowMs.longIn(
+                    previous.toggleOffWindowMs, 1L..TouchAimStageOptions.MAX_TOGGLE_OFF_WINDOW_MS
+                ),
+                toggleOffAfterIdleMs = idleMs
             )
         }
         model.touchLowOptions = readStage(fields.lowOptions, model.touchLowOptions)

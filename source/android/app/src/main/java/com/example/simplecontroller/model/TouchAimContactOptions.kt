@@ -31,7 +31,16 @@ data class TouchAimStageOptions(
      */
     val toggleAcrossTouches: Boolean = false,
     /** While toggled on: true keeps the commands held with the finger up; false holds them only while touching. */
-    val toggleHoldBetweenTouches: Boolean = true
+    val toggleHoldBetweenTouches: Boolean = true,
+    /**
+     * While toggled on, a squeeze turns it off only if the change happens within
+     * [toggleOffWindowMs] of touching down. Also, once it changes in a touch, it can't change
+     * again until the finger lifts.
+     */
+    val toggleOffOnlyAtTouchStart: Boolean = false,
+    val toggleOffWindowMs: Long = DEFAULT_TOGGLE_OFF_WINDOW_MS,
+    /** Null = never. Otherwise a stage toggled on turns off by itself after the finger has been off this long. */
+    val toggleOffAfterIdleMs: Long? = null
 ) {
     val requiresQuickRise: Boolean get() = (quickRiseAmount ?: 0f) > 0f
 
@@ -47,6 +56,11 @@ data class TouchAimStageOptions(
             "$stageName no-start movement must be blank or 0 to ${MAX_NO_START_MOVEMENT_PX.toInt()} px."
         noStartWhileMovingMs !in 1L..MAX_NO_START_WHILE_MOVING_MS ->
             "$stageName no-start movement time must be 1 to $MAX_NO_START_WHILE_MOVING_MS ms."
+        toggleOffWindowMs !in 1L..MAX_TOGGLE_OFF_WINDOW_MS ->
+            "$stageName turn-off time after touching must be 1 to $MAX_TOGGLE_OFF_WINDOW_MS ms."
+        toggleOffAfterIdleMs != null && toggleOffAfterIdleMs !in MIN_TOGGLE_IDLE_MS..MAX_TOGGLE_IDLE_MS ->
+            "$stageName turn-off time without touching must be blank or " +
+                "${MIN_TOGGLE_IDLE_MS / 1000.0} to ${MAX_TOGGLE_IDLE_MS / 1000} seconds."
         else -> null
     }
 
@@ -56,6 +70,10 @@ data class TouchAimStageOptions(
         const val DEFAULT_NO_START_WHILE_MOVING_MS = 100L
         const val MAX_NO_START_WHILE_MOVING_MS = 2_000L
         const val MAX_NO_START_MOVEMENT_PX = 2_000f
+        const val DEFAULT_TOGGLE_OFF_WINDOW_MS = 600L
+        const val MAX_TOGGLE_OFF_WINDOW_MS = 5_000L
+        const val MIN_TOGGLE_IDLE_MS = 100L
+        const val MAX_TOGGLE_IDLE_MS = 600_000L
     }
 }
 
