@@ -89,6 +89,8 @@ class TouchAimHandler(
             modelStageOptions(level).takeIf { it.toggleOffOnlyAtTouchStart }?.toggleOffWindowMs
         }
         offAfterIdleMs = { level -> modelStageOptions(level).toggleOffAfterIdleMs }
+        // The contact timers already wake up for nextDeadlineMs(), which includes this hold.
+        relatchHoldMs = { level -> modelStageOptions(level).toggleRelatchHoldMs }
     }
     /** Turns toggles off after the finger has been off long enough; posted at each natural lift. */
     private var toggleIdleRunnable: Runnable? = null

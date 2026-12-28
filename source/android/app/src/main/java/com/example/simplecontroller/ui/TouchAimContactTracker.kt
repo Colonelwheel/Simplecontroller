@@ -308,17 +308,23 @@ internal data class TouchAimStageToggleFlip(val level: TouchContactLevel, val tu
  * A stage with an [offWindowMs] ("turn off only at the start of a touch") can turn off only if
  * the flip happens within that many ms of touching down, and after it flips it stays disarmed
  * until the next touch. A stage with an [offAfterIdleMs] turns off by itself once the finger has
- * been off that long ([expireIdle]).
+ * been off that long ([expireIdle]). A stage with a [relatchHoldMs] that a squeeze turned off turns
+ * back on if the target stays at or above it that long after the change; relaxing below it or
+ * lifting first keeps it off. Coming back on doesn't count as a second change in the touch.
  */
 internal class TouchAimStageToggleTracker(private val confirmationMs: (TouchContactLevel) -> Long) {
     /** Null for a stage = no touch-start limit. */
     var offWindowMs: (TouchContactLevel) -> Long? = { null }
     /** Null for a stage = never turns off by itself. */
     var offAfterIdleMs: (TouchContactLevel) -> Long? = { null }
+    /** Null for a stage = a squeeze that turns it off never brings it back. */
+    var relatchHoldMs: (TouchContactLevel) -> Long? = { null }
 
     private val onLevels = linkedSetOf<TouchContactLevel>()
     private val armed = mutableSetOf<TouchContactLevel>()
     private val reachSince = mutableMapOf<TouchContactLevel, Long>()
+    /** Stages a squeeze just turned off, with when, waiting to see if the squeeze is held. */
+    private val relatchSince = mutableMapOf<TouchContactLevel, Long>()
     /** Stages that flipped in this touch. */
     private val flippedThisTouch = mutableSetOf<TouchContactLevel>()
     private var touchDownMs = 0L
@@ -336,6 +342,7 @@ internal class TouchAimStageToggleTracker(private val confirmationMs: (TouchCont
         armed.clear()
         armed += STAGES
         reachSince.clear()
+        relatchSince.clear()
         flippedThisTouch.clear()
         touchDownMs = timeMs
         liftMs = null
@@ -349,18 +356,23 @@ internal class TouchAimStageToggleTracker(private val confirmationMs: (TouchCont
      */
     fun endTouch(timeMs: Long? = null) {
         reachSince.clear()
+        relatchSince.clear() // lifting before the hold time is up keeps it off
         lastTarget = TouchContactLevel.AIM_ONLY
         liftMs = timeMs
     }
 
-    /** Click lock engaged: the press used to lock doesn't count toward a flip. */
-    fun discardPending() = reachSince.clear()
+    /** Click lock engaged: the press used to lock doesn't count toward a flip or bring one back. */
+    fun discardPending() {
+        reachSince.clear()
+        relatchSince.clear()
+    }
 
     /** Hard release: everything turns off. */
     fun clear() {
         onLevels.clear()
         armed.clear()
         reachSince.clear()
+        relatchSince.clear()
         flippedThisTouch.clear()
         liftMs = null
         lastTarget = TouchContactLevel.AIM_ONLY
@@ -399,22 +411,45 @@ internal class TouchAimStageToggleTracker(private val confirmationMs: (TouchCont
         return evaluate(timeMs)
     }
 
-    fun nextDeadlineMs(): Long? = reachSince
-        .map { (level, since) -> since + confirmationMs(level).coerceAtLeast(0L) }
-        .minOrNull()
+    fun nextDeadlineMs(): Long? {
+        val confirmations = reachSince.map { (level, since) -> since + confirmationMs(level).coerceAtLeast(0L) }
+        // While held off nothing can come back; the caller wakes up when the hold-off ends.
+        val relatches = if (lastHeldOff) emptyList() else {
+            relatchSince.mapNotNull { (level, offAt) -> relatchHoldMs(level)?.let { offAt + it } }
+        }
+        return (confirmations + relatches).minOrNull()
+    }
 
     private fun evaluate(timeMs: Long): List<TouchAimStageToggleFlip> {
         val flips = mutableListOf<TouchAimStageToggleFlip>()
         for (level in STAGES) {
             if (level !in lastToggleable) {
                 reachSince.remove(level)
+                relatchSince.remove(level)
                 continue
             }
             val window = offWindowMs(level)
             if (lastTarget.rank < level.rank) {
+                // Relaxing before the hold time is up keeps a squeeze's turn-off.
+                relatchSince.remove(level)
                 // Relaxing makes the next squeeze fresh, unless this stage already changed in this
                 // touch and changes only once per touch.
                 if (window == null || level !in flippedThisTouch) armed += level
+                reachSince.remove(level)
+                continue
+            }
+            val offAt = relatchSince[level]
+            if (offAt != null) {
+                // Still squeezing since a squeeze turned it off: held long enough, it comes back on.
+                // It is still disarmed from that change, so nothing else happens to it here.
+                val hold = relatchHoldMs(level)
+                if (hold == null) {
+                    relatchSince.remove(level)
+                } else if (!lastHeldOff && timeMs - offAt >= hold) {
+                    relatchSince.remove(level)
+                    onLevels += level
+                    flips += TouchAimStageToggleFlip(level, turnedOn = true)
+                }
                 reachSince.remove(level)
                 continue
             }
@@ -429,7 +464,10 @@ internal class TouchAimStageToggleTracker(private val confirmationMs: (TouchCont
                 // Past the touch-start window, a squeeze can't turn it off.
                 if (window != null && level in onLevels && timeMs - touchDownMs > window) continue
                 val turnedOn = onLevels.add(level)
-                if (!turnedOn) onLevels.remove(level)
+                if (!turnedOn) {
+                    onLevels.remove(level)
+                    if (relatchHoldMs(level) != null) relatchSince[level] = timeMs
+                }
                 flippedThisTouch += level
                 flips += TouchAimStageToggleFlip(level, turnedOn)
             }

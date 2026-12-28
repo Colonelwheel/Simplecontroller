@@ -279,6 +279,14 @@ with none of them keeps the earlier code path unchanged.
     0.1-600): the countdown starts at a natural lift and stops at the next
     touch-down; when it runs out the stage turns off, its commands release if Keep
     holding kept them held, and it vibrates 15 ms. Each stage uses its own time.
+  - **Turn back on if I keep squeezing for** (ms, blank or 0 = never, 1-5000): when
+    a squeeze flips the stage off, a timer starts at that flip; if the gated target
+    stays at or above the stage until it runs out, the stage flips back on (25 ms
+    vibration) and its commands hold again. Relaxing below the stage, lifting, or a
+    click-lock engage first keeps the turn-off; while the tap guard holds stages off
+    it waits. Coming back on doesn't count as the touch's one change, so with Turn
+    off only at the start of a touch it can't be turned off again in that touch.
+    Turning on is always immediate. Each stage uses its own time.
 - **Click lock:** ported from the touchpad's UR-style click lock. Tap (at most
   **Tap max time**, default 180 ms, and **Tap max movement**, default 20 px), touch
   again within the **Second-touch gap** (default 120 ms) and hold still for **Hold
@@ -327,7 +335,7 @@ Full layouts, duplicate controls/pages, portable transfers, backups and reusable
 manual profiles preserve the new settings. Profiles with new tuning or modifier
 syntax require controller format 14, format 15 when R is stored, or format 16
 when D is stored, or format 17 when U or Macro Mode is stored. Dev's click lock,
-latch, stay-on-across-touches (including its touch-start and not-touching turn-off settings), growth, quick-rise, can't-start-while-moving and easing-off options require format 19 and manual
+latch, stay-on-across-touches (including its touch-start and not-touching turn-off and turn-back-on settings), growth, quick-rise, can't-start-while-moving and easing-off options require format 19 and manual
 TouchAim profile schema 7 (format 18 and schema 6 belong to the Wizard test build
 and are rejected). Reusable libraries use conditional schema
 versions so older apps reject unsupported features before silently dropping them.

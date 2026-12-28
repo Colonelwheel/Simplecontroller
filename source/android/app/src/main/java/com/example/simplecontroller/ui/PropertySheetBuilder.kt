@@ -175,7 +175,8 @@ class PropertySheetBuilder(
         val toggleHoldBetweenTouches: CheckBox,
         val toggleOffOnlyAtTouchStart: CheckBox,
         val toggleOffWindowMs: EditText,
-        val toggleOffAfterIdleSeconds: EditText
+        val toggleOffAfterIdleSeconds: EditText,
+        val toggleRelatchHoldMs: EditText
     )
 
     /** Manual three-stage options stored with controller format 19. */
@@ -1856,6 +1857,8 @@ class PropertySheetBuilder(
                 add("turns off only within ${options.toggleOffWindowMs.text} ms of touching")
             val idleText = options.toggleOffAfterIdleSeconds.text.toString().trim()
             if (toggles && (idleText.toFloatOrNull() ?: 0f) > 0f) add("turns off after $idleText s without touching")
+            val relatchText = options.toggleRelatchHoldMs.text.toString().trim()
+            if (toggles && (relatchText.toLongOrNull() ?: 0L) > 0L) add("comes back on if squeezed for $relatchText ms")
             if (options.latchUntilLift.isChecked) add(if (toggles) "lift latch stored, inactive" else "latches until lift")
             if (options.latchUntilClickLockOff.isChecked) add(
                 if (clickLockEnabled.isChecked && !toggles) "latches across lifts while locked" else "lock latch stored, inactive"
@@ -2802,18 +2805,38 @@ class PropertySheetBuilder(
             }
         }
         toggleDetails.addView(TextView(context).apply {
+            text = "Turn back on if I keep squeezing for (ms, blank = never)"
+        })
+        val toggleRelatch = addTextField(
+            toggleDetails, options.toggleRelatchHoldMs?.toString().orEmpty(),
+            "Blank = never", InputType.TYPE_CLASS_NUMBER
+        ).apply {
+            setSingleLine(true)
+            doAfterTextChanged {
+                val input = it.toString().trim()
+                val ms = input.toLongOrNull()
+                error = if (input.isNotEmpty() &&
+                    (ms == null || ms > TouchAimStageOptions.MAX_TOGGLE_RELATCH_MS)
+                ) {
+                    "Enter 1 to ${TouchAimStageOptions.MAX_TOGGLE_RELATCH_MS} ms (0 or blank = never)"
+                } else null
+            }
+        }
+        toggleDetails.addView(TextView(context).apply {
             text = "Each new squeeze to this stage turns it on or off. Relax below the stage before squeezing " +
                 "again. Without Keep holding, it's held only while touching. With Turn off only at the start of a " +
                 "touch, a squeeze turns it off only within that time after touching down, and it changes at most " +
                 "once per touch, so relaxing and big turns can't turn it off. The timer starts when you lift and " +
-                "stops when you touch again. Latch until lift and the click-lock latch don't apply to this stage. " +
+                "stops when you touch again. With a turn-back-on time, a squeeze that turns it off brings it back " +
+                "if you keep squeezing at this stage that long; relax or lift sooner to keep it off. Turning on is " +
+                "always immediate. Latch until lift and the click-lock latch don't apply to this stage. " +
                 "Release All, edit mode, page changes and leaving the app turn it off."
         })
         sections.relevant(toggleDetails) { toggleAcrossTouches.isChecked }
         return TouchAimStageOptionComponents(
             latchUntilLift, latchUntilClickLockOff, quickRiseAmount, quickRiseWindow, noStartPx, noStartMs,
             toggleAcrossTouches, toggleHoldBetweenTouches, toggleOffOnlyAtTouchStart, toggleOffWindow,
-            toggleOffAfterIdle
+            toggleOffAfterIdle, toggleRelatch
         )
     }
 
@@ -2875,6 +2898,14 @@ class PropertySheetBuilder(
                 )
                 else -> null // 0 or less turns it off
             }
+            val relatchText = inputs.toggleRelatchHoldMs.text.toString().trim()
+            val parsedRelatch = relatchText.toLongOrNull()
+            val relatchMs = when {
+                relatchText.isEmpty() -> null
+                parsedRelatch == null -> previous.toggleRelatchHoldMs // unreadable entry keeps the old value
+                parsedRelatch > 0L -> parsedRelatch.coerceAtMost(TouchAimStageOptions.MAX_TOGGLE_RELATCH_MS)
+                else -> null // 0 turns it off
+            }
             return TouchAimStageOptions(
                 latchUntilLift = inputs.latchUntilLift.isChecked,
                 latchUntilClickLockOff = inputs.latchUntilClickLockOff.isChecked,
@@ -2892,7 +2923,8 @@ class PropertySheetBuilder(
                 toggleOffWindowMs = inputs.toggleOffWindowMs.longIn(
                     previous.toggleOffWindowMs, 1L..TouchAimStageOptions.MAX_TOGGLE_OFF_WINDOW_MS
                 ),
-                toggleOffAfterIdleMs = idleMs
+                toggleOffAfterIdleMs = idleMs,
+                toggleRelatchHoldMs = relatchMs
             )
         }
         model.touchLowOptions = readStage(fields.lowOptions, model.touchLowOptions)

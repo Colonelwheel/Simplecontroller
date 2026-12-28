@@ -327,6 +327,139 @@ class TouchAimStageToggleTest {
         assertEquals(listOf("RT:1.0", "RT:0.0"), f.events)
     }
 
+    // "Turn back on if I keep squeezing": a squeeze that turns it off brings it back if held.
+
+    /** Like Fortnite 2's High: 100 ms confirmation, turn off only within 600 ms, back on after 400 ms. */
+    private fun relatchTracker(confirmMs: Long = 100L, windowMs: Long? = 600L, holdMs: Long? = 400L) =
+        TouchAimStageToggleTracker { confirmMs }.apply {
+            offWindowMs = { if (it == HIGH) windowMs else null }
+            relatchHoldMs = { if (it == HIGH) holdMs else null }
+        }
+
+    /** Turns High on in one touch, lifts, and touches again at [touchMs] without squeezing yet. */
+    private fun TouchAimStageToggleTracker.onThenRetouch(touchMs: Long = 2_000L) {
+        startTouch(0L)
+        target(HIGH, 0L)
+        onTime(100L, heldOff = false)
+        assertEquals(high, on)
+        endTouch(500L)
+        startTouch(touchMs)
+        target(AIM_ONLY, touchMs)
+    }
+
+    @Test fun relatch_anAccidentalSqueezeTurnsItOff_butKeepSqueezingAndItComesBackOn() {
+        val t = relatchTracker()
+        t.onThenRetouch()
+        t.target(HIGH, 2_050L) // the retouch grows straight to High
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, false)), t.onTime(2_150L, heldOff = false))
+        assertTrue(t.on.isEmpty())
+        assertEquals(2_550L, t.nextDeadlineMs()) // 400 ms after the turn-off registered
+        assertTrue(t.target(HIGH, 2_300L).isEmpty())
+        assertTrue(t.onTime(2_549L, heldOff = false).isEmpty())
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, true)), t.onTime(2_550L, heldOff = false))
+        assertEquals(high, t.on)
+        assertNull(t.nextDeadlineMs())
+        // Back on, relaxing and big turns in this touch can't turn it off again.
+        t.target(MEDIUM, 2_700L)
+        assertTrue(t.target(HIGH, 2_800L).isEmpty())
+        assertTrue(t.onTime(3_000L, heldOff = false).isEmpty())
+        t.target(LOW, 3_100L)
+        assertTrue(t.target(HIGH, 3_200L).isEmpty())
+        assertEquals(high, t.on)
+        // ...and it stays on across the lift like any other time it's on.
+        t.endTouch(3_500L)
+        assertEquals(high, t.on)
+    }
+
+    @Test fun relatch_relaxingBelowTheStageBeforeTheTime_keepsItOff() {
+        val t = relatchTracker()
+        t.onThenRetouch()
+        t.target(HIGH, 2_000L)
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, false)), t.onTime(2_100L, heldOff = false))
+        t.target(MEDIUM, 2_499L) // relaxed 1 ms before it would come back
+        assertNull(t.nextDeadlineMs())
+        assertTrue(t.target(HIGH, 2_600L).isEmpty()) // squeezing again doesn't bring it back
+        assertTrue(t.onTime(5_000L, heldOff = false).isEmpty())
+        assertTrue(t.on.isEmpty())
+    }
+
+    @Test fun relatch_liftingBeforeTheTime_keepsItOff() {
+        val t = relatchTracker()
+        t.onThenRetouch()
+        t.target(HIGH, 2_000L)
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, false)), t.onTime(2_100L, heldOff = false))
+        t.endTouch(2_300L)
+        assertNull(t.nextDeadlineMs())
+        assertTrue(t.onTime(3_000L, heldOff = false).isEmpty())
+        assertTrue(t.on.isEmpty())
+        t.startTouch(4_000L)
+        t.target(MEDIUM, 4_000L)
+        assertTrue(t.on.isEmpty())
+    }
+
+    @Test fun relatch_turningOnIsStillImmediate_andWithoutTheSettingItNeverComesBack() {
+        val t = relatchTracker(confirmMs = 0L)
+        t.startTouch(0L)
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, true)), t.target(HIGH, 10L)) // no wait to turn on
+        assertNull(t.nextDeadlineMs())
+        val plain = relatchTracker(confirmMs = 0L, holdMs = null)
+        plain.startTouch(0L)
+        plain.target(HIGH, 0L)
+        plain.endTouch(100L)
+        plain.startTouch(1_000L)
+        plain.target(AIM_ONLY, 1_000L)
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, false)), plain.target(HIGH, 1_100L))
+        assertNull(plain.nextDeadlineMs())
+        assertTrue(plain.target(HIGH, 9_000L).isEmpty())
+        assertTrue(plain.onTime(9_000L, heldOff = false).isEmpty())
+        assertTrue(plain.on.isEmpty())
+    }
+
+    @Test fun relatch_withoutTouchStartOnly_itCanStillBeTurnedOffAgainAfterRelaxing() {
+        val t = relatchTracker(confirmMs = 0L, windowMs = null)
+        t.startTouch(0L)
+        t.target(HIGH, 0L) // on
+        t.target(MEDIUM, 100L)
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, false)), t.target(HIGH, 200L))
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, true)), t.onTime(600L, heldOff = false)) // held 400 ms
+        t.target(MEDIUM, 700L) // relaxing makes the next squeeze fresh again
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, false)), t.target(HIGH, 800L))
+        t.target(MEDIUM, 900L) // quick squeeze and relax: it stays off
+        assertTrue(t.onTime(2_000L, heldOff = false).isEmpty())
+        assertTrue(t.on.isEmpty())
+    }
+
+    @Test fun relatch_waitsOutTheTapGuard_andClickLockEngagingCancelsIt() {
+        val t = relatchTracker(confirmMs = 0L)
+        t.onThenRetouch()
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, false)), t.target(HIGH, 2_100L))
+        assertTrue(t.target(HIGH, 2_300L, heldOff = true).isEmpty())
+        assertNull(t.nextDeadlineMs()) // nothing comes back while held off
+        assertTrue(t.onTime(2_600L, heldOff = true).isEmpty())
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, true)), t.onTime(2_700L, heldOff = false))
+
+        val locked = relatchTracker(confirmMs = 0L)
+        locked.onThenRetouch()
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, false)), locked.target(HIGH, 2_100L))
+        locked.discardPending() // click lock engaged with that press
+        assertNull(locked.nextDeadlineMs())
+        assertTrue(locked.onTime(3_000L, heldOff = false).isEmpty())
+        assertTrue(locked.on.isEmpty())
+    }
+
+    @Test fun relatch_eachStageUsesItsOwnTime() {
+        val t = TouchAimStageToggleTracker { 0L }.apply { relatchHoldMs = { if (it == HIGH) 400L else null } }
+        val both = setOf(MEDIUM, HIGH)
+        t.startTouch(0L)
+        t.target(HIGH, 0L, toggleable = both)
+        assertEquals(both, t.on)
+        t.target(LOW, 50L, toggleable = both)
+        assertEquals(2, t.target(HIGH, 100L, toggleable = both).size) // both turn off
+        assertEquals(listOf(TouchAimStageToggleFlip(HIGH, true)), t.onTime(500L, heldOff = false))
+        assertEquals(setOf(HIGH), t.on) // Medium has no turn-back-on time
+        assertTrue(t.onTime(5_000L, heldOff = false).isEmpty())
+    }
+
     private fun stage(level: TouchContactLevel, payload: String) =
         TouchAimPayloadStage(level, payload, TouchStageAction.HOLD)
 

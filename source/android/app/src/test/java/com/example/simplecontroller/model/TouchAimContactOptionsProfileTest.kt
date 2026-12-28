@@ -151,6 +151,42 @@ class TouchAimContactOptionsProfileTest {
         assertTrue(runCatching { decodeControllerProfile(badText, "Bad") }.isFailure)
     }
 
+    @Test fun toggleRelatch_selectsFormatNineteen_roundTrips_andIsValidated() {
+        // Alone it counts, even while the toggle itself is off.
+        assertEquals(19, profile(touchAim().copy(touchLowOptions = TouchAimStageOptions(toggleRelatchHoldMs = 400L)))
+            .requiredFormatVersion())
+        val control = touchAim().copy(touchHighOptions = TouchAimStageOptions(
+            toggleAcrossTouches = true, toggleHoldBetweenTouches = false, toggleOffOnlyAtTouchStart = true,
+            toggleOffAfterIdleMs = 5_000L, toggleRelatchHoldMs = 400L
+        ))
+        val source = profile(control)
+        val saved = decodeControllerProfile(encodeControllerProfile(source), "Relatch").profile
+        assertEquals(19, saved.formatVersion)
+        assertEquals(source.pages, saved.pages)
+        assertEquals(source.pages, decodeControllerProfileTransfer(
+            encodeControllerProfileTransfer("Relatch", source), "Fallback").result.profile.pages)
+        val duplicate = deepCopyControls(listOf(control), regenerateIds = true).single()
+        assertEquals(control.copy(id = duplicate.id), duplicate)
+        val manual = control.captureManualTouchAimProfile(ID, "Relatch", 1)!!
+        val target = touchAim()
+        assertTrue(manual.applyTo(target))
+        assertEquals(control.touchHighOptions, target.touchHighOptions)
+        // Range: blank or 1-5000 ms.
+        assertNull(TouchAimStageOptions(toggleRelatchHoldMs = 1L).validationError("High"))
+        assertNull(TouchAimStageOptions(toggleRelatchHoldMs = 5_000L).validationError("High"))
+        listOf(0L, -1L, 5_001L).forEach {
+            assertNotNull("$it", TouchAimStageOptions(toggleRelatchHoldMs = it).validationError("High"))
+        }
+        // An out-of-range value is refused when saving and when loading.
+        val bad = profile(touchAim().copy(touchHighOptions = TouchAimStageOptions(toggleRelatchHoldMs = 6_000L)))
+        assertTrue(runCatching { encodeControllerProfile(bad) }.isFailure)
+        val text = encodeControllerProfile(source)
+        val stored = Regex("\"toggleRelatchHoldMs\"\\s*:\\s*400")
+        assertEquals(1, stored.findAll(text).count())
+        val badText = text.replace(stored, "\"toggleRelatchHoldMs\": 6000")
+        assertTrue(runCatching { decodeControllerProfile(badText, "Bad") }.isFailure)
+    }
+
     @Test fun wizardFormatEighteen_isStillRejected() {
         val raw = JsonObject(json.parseToJsonElement(encodeControllerProfile(profile(touchAim()))).jsonObject +
             ("formatVersion" to JsonPrimitive(18)))

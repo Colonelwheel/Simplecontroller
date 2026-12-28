@@ -40,7 +40,13 @@ data class TouchAimStageOptions(
     val toggleOffOnlyAtTouchStart: Boolean = false,
     val toggleOffWindowMs: Long = DEFAULT_TOGGLE_OFF_WINDOW_MS,
     /** Null = never. Otherwise a stage toggled on turns off by itself after the finger has been off this long. */
-    val toggleOffAfterIdleMs: Long? = null
+    val toggleOffAfterIdleMs: Long? = null,
+    /**
+     * Null = never. Otherwise, when a squeeze turns this stage off, it turns back on if the
+     * reading stays at or above the stage for this long after the change; relaxing below it or
+     * lifting first keeps it off.
+     */
+    val toggleRelatchHoldMs: Long? = null
 ) {
     val requiresQuickRise: Boolean get() = (quickRiseAmount ?: 0f) > 0f
 
@@ -61,6 +67,8 @@ data class TouchAimStageOptions(
         toggleOffAfterIdleMs != null && toggleOffAfterIdleMs !in MIN_TOGGLE_IDLE_MS..MAX_TOGGLE_IDLE_MS ->
             "$stageName turn-off time without touching must be blank or " +
                 "${MIN_TOGGLE_IDLE_MS / 1000.0} to ${MAX_TOGGLE_IDLE_MS / 1000} seconds."
+        toggleRelatchHoldMs != null && toggleRelatchHoldMs !in 1L..MAX_TOGGLE_RELATCH_MS ->
+            "$stageName turn-back-on squeeze time must be blank or 1 to $MAX_TOGGLE_RELATCH_MS ms."
         else -> null
     }
 
@@ -74,6 +82,7 @@ data class TouchAimStageOptions(
         const val MAX_TOGGLE_OFF_WINDOW_MS = 5_000L
         const val MIN_TOGGLE_IDLE_MS = 100L
         const val MAX_TOGGLE_IDLE_MS = 600_000L
+        const val MAX_TOGGLE_RELATCH_MS = 5_000L
     }
 }
 
